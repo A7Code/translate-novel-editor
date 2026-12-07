@@ -76,7 +76,7 @@ const GLOSSARY_GROUP_ID = "group.glossary";
 // 且會隨 project.json 持久化、下次開啟工作區時自動套用。
 const GLOSSARY_CATEGORY_GROUP_ID = "group.glossaryCategories";
 const GLOSSARY_CATEGORY_WORK_PREFIX = "glossaryCategoryGroup/";
-// 「自動補完設定」底下的子群組：單行推薦（標點符號／詞彙(新) 兩個開關＋共用的快捷鍵設定）
+// 「自動補完設定」底下的子群組：單行推薦（標點符號／詞彙 兩個開關＋共用的快捷鍵設定）
 // 跟詞語分類選擇都收在這裡。
 const AUTOCOMPLETE_SETTINGS_GROUP_ID = "group.autocompleteSettings";
 const SINGLE_LINE_SUGGEST_GROUP_ID = "group.autocompleteSettings.singleLineSuggest";
@@ -244,7 +244,7 @@ class PunctuationSuggestSettingItem extends vscode.TreeItem {
     super("標點符號", vscode.TreeItemCollapsibleState.None);
     this.id = PUNCTUATION_SUGGEST_ITEM_ID;
     this.tooltip =
-      "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的標點符號。觸發文字可以在 VS Code 設定裡的 novelTranslate.punctuationSuggest.triggerText 修改，跟「詞彙(新)」共用同一組觸發文字與快捷鍵。";
+      "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的標點符號。觸發文字可以在 VS Code 設定裡的 novelTranslate.punctuationSuggest.triggerText 修改，跟「詞彙」共用同一組觸發文字與快捷鍵。";
     this.checkboxState = enabled
       ? vscode.TreeItemCheckboxState.Checked
       : vscode.TreeItemCheckboxState.Unchecked;
@@ -254,7 +254,7 @@ class PunctuationSuggestSettingItem extends vscode.TreeItem {
 
 class GlossarySuggestSettingItem extends vscode.TreeItem {
   constructor(enabled: boolean) {
-    super("詞彙(新)", vscode.TreeItemCollapsibleState.None);
+    super("詞彙", vscode.TreeItemCollapsibleState.None);
     this.id = GLOSSARY_SUGGEST_ITEM_ID;
     this.tooltip =
       "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的詞彙表詞條譯名。跟「標點符號」共用同一組觸發文字與快捷鍵，結果會合併顯示在同一份推薦清單裡。";
@@ -277,7 +277,7 @@ class ConfigureSingleLineSuggestKeybindingSettingItem extends vscode.TreeItem {
     this.id = SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID;
     this.contextValue = "settingsPunctuationKeybinding";
     this.tooltip =
-      "開啟 VS Code 的鍵盤快速鍵設定頁面並篩選到這個指令，可以在那裡自訂或移除快捷鍵（預設 Ctrl+Alt+P／Cmd+Alt+P）。「標點符號」跟「詞彙(新)」共用這一組快捷鍵，觸發後會合併顯示在同一份推薦清單裡。";
+      "開啟 VS Code 的鍵盤快速鍵設定頁面並篩選到這個指令，可以在那裡自訂或移除快捷鍵（預設 Ctrl+Alt+P／Cmd+Alt+P）。「標點符號」跟「詞彙」共用這一組快捷鍵，觸發後會合併顯示在同一份推薦清單裡。";
     this.command = {
       command: "novelTranslate.configurePunctuationSuggestKeybinding",
       title: "設定快捷鍵"
