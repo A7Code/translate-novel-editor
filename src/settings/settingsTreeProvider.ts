@@ -18,6 +18,7 @@ import {
   DEFAULT_TARGET_LANGUAGE_SETTING_KEY,
   GLOSSARY_AUTOCOMPLETE_ENABLED_SETTING_KEY,
   GLOSSARY_AUTOCOMPLETE_MATCH_MODE_SETTING_KEY,
+  GLOSSARY_SUGGEST_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY
 } from "../core/constants";
 
@@ -30,7 +31,8 @@ const GLOSSARY_AUTOCOMPLETE_ITEM_ID = "glossaryAutocomplete.enabled";
 const TRANSLATION_ON_LEFT_ITEM_ID = "compareView.translationOnLeft";
 const GLOSSARY_PHONETIC_MATCH_ITEM_ID = "glossaryAutocomplete.matchMode.phonetic";
 const PUNCTUATION_SUGGEST_ITEM_ID = "punctuationSuggest.enabled";
-const PUNCTUATION_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID = "punctuationSuggest.configureKeybinding";
+const GLOSSARY_SUGGEST_ITEM_ID = "glossarySuggest.enabled";
+const SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID = "singleLineSuggest.configureKeybinding";
 const DEFAULT_SOURCE_LANGUAGE_ITEM_ID = "defaultLanguage.source";
 const DEFAULT_TARGET_LANGUAGE_ITEM_ID = "defaultLanguage.target";
 
@@ -49,7 +51,8 @@ const BOOLEAN_SETTING_ITEM_KEYS: Record<string, string> = {
   [GLOSSARY_HIGHLIGHT_ITEM_ID]: GLOSSARY_HIGHLIGHT_ENABLED_SETTING_KEY,
   [GLOSSARY_CONSISTENCY_CHECK_ITEM_ID]: GLOSSARY_CONSISTENCY_CHECK_ENABLED_SETTING_KEY,
   [TRANSLATION_ON_LEFT_ITEM_ID]: COMPARE_TRANSLATION_ON_LEFT_SETTING_KEY,
-  [PUNCTUATION_SUGGEST_ITEM_ID]: PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY
+  [PUNCTUATION_SUGGEST_ITEM_ID]: PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY,
+  [GLOSSARY_SUGGEST_ITEM_ID]: GLOSSARY_SUGGEST_ENABLED_SETTING_KEY
 };
 
 const DEFAULT_LANGUAGE_FIELDS: Record<string, { label: string; settingKey: string; example: string }> = {
@@ -73,9 +76,10 @@ const GLOSSARY_GROUP_ID = "group.glossary";
 // 且會隨 project.json 持久化、下次開啟工作區時自動套用。
 const GLOSSARY_CATEGORY_GROUP_ID = "group.glossaryCategories";
 const GLOSSARY_CATEGORY_WORK_PREFIX = "glossaryCategoryGroup/";
-// 「自動補完設定」底下的子群組：標點符號推薦（開關＋快捷鍵）跟詞語分類選擇都收在這裡。
+// 「自動補完設定」底下的子群組：單行推薦（標點符號／詞彙(新) 兩個開關＋共用的快捷鍵設定）
+// 跟詞語分類選擇都收在這裡。
 const AUTOCOMPLETE_SETTINGS_GROUP_ID = "group.autocompleteSettings";
-const PUNCTUATION_SUBGROUP_ID = "group.autocompleteSettings.punctuation";
+const SINGLE_LINE_SUGGEST_GROUP_ID = "group.autocompleteSettings.singleLineSuggest";
 const DEFAULT_LANGUAGE_GROUP_ID = "group.defaultLanguage";
 
 // 最上層（根節點）會列出的群組。
@@ -89,7 +93,7 @@ const ROOT_GROUP_IDS = [
 // 群組底下是「其他群組」而不是設定項目時用這張表（跟 GROUP_ITEM_IDS 分開維護，
 // 因為兩者 getChildren() 時建立子節點的方式不同：一個是群組節點、一個是設定項目）。
 const SUBGROUP_CHILDREN: Record<string, string[]> = {
-  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [PUNCTUATION_SUBGROUP_ID, GLOSSARY_CATEGORY_GROUP_ID]
+  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [SINGLE_LINE_SUGGEST_GROUP_ID, GLOSSARY_CATEGORY_GROUP_ID]
 };
 
 // 各群組底下有哪些設定項目 id，用於 getParent() 往上找父節點。
@@ -106,7 +110,11 @@ const GROUP_ITEM_IDS: Record<string, string[]> = {
     GLOSSARY_HIGHLIGHT_ITEM_ID,
     GLOSSARY_CONSISTENCY_CHECK_ITEM_ID
   ],
-  [PUNCTUATION_SUBGROUP_ID]: [PUNCTUATION_SUGGEST_ITEM_ID, PUNCTUATION_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID],
+  [SINGLE_LINE_SUGGEST_GROUP_ID]: [
+    PUNCTUATION_SUGGEST_ITEM_ID,
+    GLOSSARY_SUGGEST_ITEM_ID,
+    SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID
+  ],
   [DEFAULT_LANGUAGE_GROUP_ID]: [DEFAULT_SOURCE_LANGUAGE_ITEM_ID, DEFAULT_TARGET_LANGUAGE_ITEM_ID]
 };
 const GROUP_LABELS: Record<string, string> = {
@@ -114,7 +122,7 @@ const GROUP_LABELS: Record<string, string> = {
   [GLOSSARY_GROUP_ID]: "詞彙表設定",
   [GLOSSARY_CATEGORY_GROUP_ID]: "詞語分類選擇",
   [AUTOCOMPLETE_SETTINGS_GROUP_ID]: "自動補完設定",
-  [PUNCTUATION_SUBGROUP_ID]: "標點符號",
+  [SINGLE_LINE_SUGGEST_GROUP_ID]: "單行推薦",
   [DEFAULT_LANGUAGE_GROUP_ID]: "新增作品預設語言"
 };
 
@@ -233,10 +241,23 @@ class GlossaryConsistencyCheckSettingItem extends vscode.TreeItem {
 
 class PunctuationSuggestSettingItem extends vscode.TreeItem {
   constructor(enabled: boolean) {
-    super("標點符號推薦", vscode.TreeItemCollapsibleState.None);
+    super("標點符號", vscode.TreeItemCollapsibleState.None);
     this.id = PUNCTUATION_SUGGEST_ITEM_ID;
     this.tooltip =
-      "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的標點符號。觸發文字可以在 VS Code 設定裡的 novelTranslate.punctuationSuggest.triggerText 修改。";
+      "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的標點符號。觸發文字可以在 VS Code 設定裡的 novelTranslate.punctuationSuggest.triggerText 修改，跟「詞彙(新)」共用同一組觸發文字與快捷鍵。";
+    this.checkboxState = enabled
+      ? vscode.TreeItemCheckboxState.Checked
+      : vscode.TreeItemCheckboxState.Unchecked;
+    this.command = { command: TOGGLE_CHECKBOX_COMMAND_ID, title: "切換", arguments: [this] };
+  }
+}
+
+class GlossarySuggestSettingItem extends vscode.TreeItem {
+  constructor(enabled: boolean) {
+    super("詞彙(新)", vscode.TreeItemCollapsibleState.None);
+    this.id = GLOSSARY_SUGGEST_ITEM_ID;
+    this.tooltip =
+      "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的詞彙表詞條譯名。跟「標點符號」共用同一組觸發文字與快捷鍵，結果會合併顯示在同一份推薦清單裡。";
     this.checkboxState = enabled
       ? vscode.TreeItemCheckboxState.Checked
       : vscode.TreeItemCheckboxState.Unchecked;
@@ -250,12 +271,13 @@ class PunctuationSuggestSettingItem extends vscode.TreeItem {
 // （沖突偵測、改 when 條件等都是原生功能，不需要自己刻一套）。
 // contextValue 對應 package.json 的 view/item/context 選單，用來在項目右側顯示
 // inline 的鍵盤圖示按鈕。
-class ConfigurePunctuationKeybindingSettingItem extends vscode.TreeItem {
+class ConfigureSingleLineSuggestKeybindingSettingItem extends vscode.TreeItem {
   constructor() {
     super("設定快捷鍵…", vscode.TreeItemCollapsibleState.None);
-    this.id = PUNCTUATION_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID;
+    this.id = SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID;
     this.contextValue = "settingsPunctuationKeybinding";
-    this.tooltip = "開啟 VS Code 的鍵盤快速鍵設定頁面並篩選到這個指令，可以在那裡自訂或移除快捷鍵（預設 Ctrl+Alt+P／Cmd+Alt+P）。";
+    this.tooltip =
+      "開啟 VS Code 的鍵盤快速鍵設定頁面並篩選到這個指令，可以在那裡自訂或移除快捷鍵（預設 Ctrl+Alt+P／Cmd+Alt+P）。「標點符號」跟「詞彙(新)」共用這一組快捷鍵，觸發後會合併顯示在同一份推薦清單裡。";
     this.command = {
       command: "novelTranslate.configurePunctuationSuggestKeybinding",
       title: "設定快捷鍵"
@@ -350,6 +372,7 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         event.affectsConfiguration(GLOSSARY_AUTOCOMPLETE_MATCH_MODE_SETTING_KEY) ||
         event.affectsConfiguration(COMPARE_TRANSLATION_ON_LEFT_SETTING_KEY) ||
         event.affectsConfiguration(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY) ||
+        event.affectsConfiguration(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_SOURCE_LANGUAGE_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY)
       ) {
@@ -525,8 +548,10 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         );
       case PUNCTUATION_SUGGEST_ITEM_ID:
         return new PunctuationSuggestSettingItem(config.get<boolean>(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY, true));
-      case PUNCTUATION_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID:
-        return new ConfigurePunctuationKeybindingSettingItem();
+      case GLOSSARY_SUGGEST_ITEM_ID:
+        return new GlossarySuggestSettingItem(config.get<boolean>(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY, true));
+      case SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID:
+        return new ConfigureSingleLineSuggestKeybindingSettingItem();
       case DEFAULT_SOURCE_LANGUAGE_ITEM_ID:
       case DEFAULT_TARGET_LANGUAGE_ITEM_ID:
         return new DefaultLanguageSettingItem(

@@ -52,6 +52,7 @@ import {
   configurePunctuationSuggestKeybinding,
   suggestPunctuationFromOriginal
 } from "./compareView/punctuationSuggestCommands";
+import { GlossarySuggestCompletionProvider } from "./glossary/integrations/glossarySuggestProvider";
 import { NovelCommentController } from "./comments/novelCommentController";
 import { deleteCommentThread, showCommentOverview, submitComment, toggleCommentResolved } from "./comments/commentCommands";
 import { exportEpub, importEpub } from "./epub/epubCommands";
@@ -323,6 +324,11 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.languages.registerCompletionItemProvider(
       { language: TRANSLATION_LANGUAGE_ID },
       new PunctuationSuggestCompletionProvider(compareView)
+    ),
+
+    vscode.languages.registerCompletionItemProvider(
+      { language: TRANSLATION_LANGUAGE_ID },
+      new GlossarySuggestCompletionProvider(compareView, projectStore)
     ),
 
     vscode.commands.registerCommand("novelTranslate.suggestPunctuationFromOriginal", () =>
