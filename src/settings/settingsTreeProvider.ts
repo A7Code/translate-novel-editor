@@ -1,6 +1,11 @@
 import * as vscode from "vscode";
 import { SCROLL_SYNC_ENABLED_SETTING_KEY } from "../compareView/extensions/scrollSyncExtension";
-import { CURSOR_SYNC_ENABLED_SETTING_KEY } from "../compareView/extensions/cursorSyncExtension";
+import {
+  CURSOR_SYNC_ENABLED_SETTING_KEY,
+  CURSOR_SYNC_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+  CURSOR_SYNC_HIGHLIGHT_BORDER_SETTING_KEY,
+  CURSOR_SYNC_HIGHLIGHT_TEXT_SETTING_KEY
+} from "../compareView/extensions/cursorSyncExtension";
 import { LINE_ALIGNMENT_CHECK_ENABLED_SETTING_KEY } from "../compareView/extensions/lineAlignmentDiagnosticsExtension";
 import { GLOSSARY_HIGHLIGHT_ENABLED_SETTING_KEY } from "../glossary/integrations/glossaryHighlightExtension";
 import { GLOSSARY_CONSISTENCY_CHECK_ENABLED_SETTING_KEY } from "../glossary/integrations/consistencyDiagnosticsExtension";
@@ -35,11 +40,16 @@ const GLOSSARY_SUGGEST_ITEM_ID = "glossarySuggest.enabled";
 const SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID = "singleLineSuggest.configureKeybinding";
 const DEFAULT_SOURCE_LANGUAGE_ITEM_ID = "defaultLanguage.source";
 const DEFAULT_TARGET_LANGUAGE_ITEM_ID = "defaultLanguage.target";
+const CURSOR_HIGHLIGHT_BACKGROUND_ITEM_ID = "compareCursorSync.highlightColor.background";
+const CURSOR_HIGHLIGHT_BORDER_ITEM_ID = "compareCursorSync.highlightColor.border";
+const CURSOR_HIGHLIGHT_TEXT_ITEM_ID = "compareCursorSync.highlightColor.text";
 
 // 讓使用者點擊整個設定項目（不只是核取方塊本身）時也能切換開關。
 export const TOGGLE_CHECKBOX_COMMAND_ID = "novelTranslate.settingsTree.toggleCheckbox";
 // 點擊預設語言項目時開啟輸入框；只供樹狀項目內部呼叫，不列入命令面板。
 export const EDIT_DEFAULT_LANGUAGE_COMMAND_ID = "novelTranslate.settingsTree.editDefaultLanguage";
+// 點擊游標同步高亮顏色項目時開啟輸入框；只供樹狀項目內部呼叫，不列入命令面板。
+export const EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID = "novelTranslate.settingsTree.editCursorHighlightColor";
 
 // 單純「核取方塊 ↔ 布林設定鍵」一對一對應的項目，統一在這裡查表切換；
 // GLOSSARY_PHONETIC_MATCH_ITEM_ID 不在這裡，因為它對應的設定值不是布林（"phonetic"/"exact"）。
@@ -65,6 +75,26 @@ const DEFAULT_LANGUAGE_FIELDS: Record<string, { label: string; settingKey: strin
     label: "譯文語言",
     settingKey: DEFAULT_TARGET_LANGUAGE_SETTING_KEY,
     example: "zh-TW"
+  }
+};
+
+// 同步游標行時，另一側（非焦點）編輯器被指到的那一行要用什麼顏色標示；跟預設語言欄位
+// 同一套「點擊開輸入框、留空則不啟用（這裡是改用預設值）」的 pattern。
+const CURSOR_HIGHLIGHT_COLOR_FIELDS: Record<string, { label: string; settingKey: string; example: string }> = {
+  [CURSOR_HIGHLIGHT_BACKGROUND_ITEM_ID]: {
+    label: "指示行底色",
+    settingKey: CURSOR_SYNC_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+    example: "#3794ff33、rgba(55,148,255,0.2)"
+  },
+  [CURSOR_HIGHLIGHT_BORDER_ITEM_ID]: {
+    label: "指示行外框色",
+    settingKey: CURSOR_SYNC_HIGHLIGHT_BORDER_SETTING_KEY,
+    example: "#3794ff"
+  },
+  [CURSOR_HIGHLIGHT_TEXT_ITEM_ID]: {
+    label: "指示行文字色",
+    settingKey: CURSOR_SYNC_HIGHLIGHT_TEXT_SETTING_KEY,
+    example: "#ffffff"
   }
 };
 
@@ -102,6 +132,9 @@ const GROUP_ITEM_IDS: Record<string, string[]> = {
     TRANSLATION_ON_LEFT_ITEM_ID,
     SCROLL_SYNC_ITEM_ID,
     CURSOR_SYNC_ITEM_ID,
+    CURSOR_HIGHLIGHT_BACKGROUND_ITEM_ID,
+    CURSOR_HIGHLIGHT_BORDER_ITEM_ID,
+    CURSOR_HIGHLIGHT_TEXT_ITEM_ID,
     LINE_ALIGNMENT_CHECK_ITEM_ID
   ],
   [GLOSSARY_GROUP_ID]: [
@@ -309,6 +342,23 @@ class DefaultLanguageSettingItem extends vscode.TreeItem {
   }
 }
 
+// 同樣不用核取方塊：有填值就是自訂顏色，留空就是改用預設值（跟隨目前的 VS Code 佈景主題）。
+class CursorHighlightColorSettingItem extends vscode.TreeItem {
+  constructor(itemId: string, value: string) {
+    const field = CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId];
+    super(field.label, vscode.TreeItemCollapsibleState.None);
+    this.id = itemId;
+    this.description = value || "預設（跟隨佈景主題）";
+    this.iconPath = new vscode.ThemeIcon("symbol-color");
+    this.tooltip = `同步游標行時，另一側（非焦點）編輯器被指到的那一行使用的${field.label}。CSS 顏色字串（例如 ${field.example}），點擊修改，留空則使用預設值。`;
+    this.command = {
+      command: EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID,
+      title: "修改顏色",
+      arguments: [itemId]
+    };
+  }
+}
+
 // 「詞語分類選擇」群組底下，每個有詞彙的作品各自一個子群組，展開後才是該作品的分類開關。
 // 節點本身也是個核取方塊：這是「作品（大類型）」總開關，關閉後不論底下分類開關如何都
 // 不查詢，跟下一層的分類（小類型）開關分屬不同層級、互不取代，由 GlossaryCompletionProvider
@@ -374,7 +424,10 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         event.affectsConfiguration(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_SOURCE_LANGUAGE_SETTING_KEY) ||
-        event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY)
+        event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_HIGHLIGHT_BACKGROUND_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_HIGHLIGHT_BORDER_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_HIGHLIGHT_TEXT_SETTING_KEY)
       ) {
         this.emitter.fire();
       }
@@ -558,6 +611,13 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
           itemId,
           config.get<string>(DEFAULT_LANGUAGE_FIELDS[itemId].settingKey, "").trim()
         );
+      case CURSOR_HIGHLIGHT_BACKGROUND_ITEM_ID:
+      case CURSOR_HIGHLIGHT_BORDER_ITEM_ID:
+      case CURSOR_HIGHLIGHT_TEXT_ITEM_ID:
+        return new CursorHighlightColorSettingItem(
+          itemId,
+          config.get<string>(CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId].settingKey, "").trim()
+        );
       default:
         return undefined;
     }
@@ -606,6 +666,24 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     const config = vscode.workspace.getConfiguration();
     const value = await vscode.window.showInputBox({
       prompt: `預設${field.label}代碼（留空則不啟用）`,
+      placeHolder: `例如 ${field.example}`,
+      value: config.get<string>(field.settingKey, "")
+    });
+    if (value === undefined) {
+      return;
+    }
+    await config.update(field.settingKey, value.trim() || undefined, vscode.ConfigurationTarget.Global);
+  }
+
+  // 按 Esc 取消時不變更；確認空白內容則清除設定，改用預設值（跟隨佈景主題）。
+  async editCursorHighlightColor(itemId: string): Promise<void> {
+    const field = CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId];
+    if (!field) {
+      return;
+    }
+    const config = vscode.workspace.getConfiguration();
+    const value = await vscode.window.showInputBox({
+      prompt: `${field.label}（CSS 顏色字串，留空則使用預設值並跟隨佈景主題）`,
       placeHolder: `例如 ${field.example}`,
       value: config.get<string>(field.settingKey, "")
     });

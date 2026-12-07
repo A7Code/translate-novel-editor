@@ -9,6 +9,7 @@ import {
 import { GlossaryManagerPanel } from "./glossary/glossaryManagerPanel";
 import { WorkManagerPanel } from "./work/workManagerPanel";
 import {
+  EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID,
   EDIT_DEFAULT_LANGUAGE_COMMAND_ID,
   SettingsTreeProvider,
   TOGGLE_CHECKBOX_COMMAND_ID
@@ -147,6 +148,9 @@ export function activate(context: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand(EDIT_DEFAULT_LANGUAGE_COMMAND_ID, (itemId: string) =>
       safeRun(settingsTreeProvider.editDefaultLanguage(itemId), "修改預設語言")
+    ),
+    vscode.commands.registerCommand(EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID, (itemId: string) =>
+      safeRun(settingsTreeProvider.editCursorHighlightColor(itemId), "修改游標指示行顏色")
     ),
 
     // 記住使用者展開／收合了哪些節點、最後選了哪個項目，下次開啟畫面時套用同樣的狀態。
