@@ -1,22 +1,48 @@
 import * as vscode from "vscode";
 import { CompareView } from "../../compareView/compareView";
 import { ProjectStore } from "../../core/projectStore";
-import { GLOSSARY_SUGGEST_ENABLED_SETTING_KEY } from "../../core/constants";
+import {
+  GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
+  GLOSSARY_SUGGEST_ENABLED_SETTING_KEY
+} from "../../core/constants";
 import { getPunctuationSuggestTriggerText } from "../../compareView/extensions/punctuationSuggestProvider";
 import { findGlossaryTermMatches } from "../glossaryHighlight";
 import { enabledGlossaryEntries } from "../glossaryCategories";
 import { GlossaryEntry } from "../../core/types";
+import { countOccurrences } from "../../core/countOccurrences";
 
 // 跟標點符號推薦共用同一個觸發文字，命中的詞條依出現順序去重後列出，避免同一個
 // 詞條在原文同一行出現多次時，推薦清單裡重複列出同一個選項。
-function uniqueGlossaryEntries(lineText: string, glossary: readonly GlossaryEntry[]): GlossaryEntry[] {
+// countCheckEnabled 開啟時，再依出現次數過濾：原文這個詞條出現幾次，譯文這一行
+// 已經填入的對應譯名次數達到同樣次數後，就不再推薦這個詞條。
+function glossaryEntriesStillNeeded(
+  originalLineText: string,
+  translationLineText: string,
+  glossary: readonly GlossaryEntry[],
+  countCheckEnabled: boolean
+): GlossaryEntry[] {
+  const matches = findGlossaryTermMatches(originalLineText, glossary);
+  const originalCounts = new Map<string, number>();
+  for (const match of matches) {
+    originalCounts.set(match.entry.id, (originalCounts.get(match.entry.id) ?? 0) + 1);
+  }
+
   const seen = new Set<string>();
   const entries: GlossaryEntry[] = [];
-  for (const match of findGlossaryTermMatches(lineText, glossary)) {
+  for (const match of matches) {
     if (seen.has(match.entry.id)) {
       continue;
     }
     seen.add(match.entry.id);
+
+    if (countCheckEnabled) {
+      const originalCount = originalCounts.get(match.entry.id) ?? 0;
+      const translationCount = countOccurrences(translationLineText, match.entry.translation);
+      if (translationCount >= originalCount) {
+        continue;
+      }
+    }
+
     entries.push(match.entry);
   }
   return entries;
@@ -60,7 +86,21 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
       return new vscode.CompletionList([], false);
     }
 
-    const entries = await this.glossaryEntriesOnCorrespondingOriginalLine(document, position.line);
+    // 計算次數時要排除剛打的觸發文字本身，只看它前後已經存在的譯文內容。
+    const lineEnd = new vscode.Position(position.line, document.lineAt(position.line).text.length);
+    const translationLineText =
+      linePrefix.slice(0, linePrefix.length - triggerText.length) +
+      document.getText(new vscode.Range(position, lineEnd));
+
+    const countCheckEnabled = vscode.workspace
+      .getConfiguration()
+      .get<boolean>(GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true);
+    const entries = await this.glossaryEntriesOnCorrespondingOriginalLine(
+      document,
+      position.line,
+      translationLineText,
+      countCheckEnabled
+    );
     if (entries.length === 0) {
       return new vscode.CompletionList([], false);
     }
@@ -83,7 +123,9 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
 
   private async glossaryEntriesOnCorrespondingOriginalLine(
     translationDocument: vscode.TextDocument,
-    line: number
+    line: number,
+    translationLineText: string,
+    countCheckEnabled: boolean
   ): Promise<GlossaryEntry[]> {
     const pair = this.compareView.currentPair;
     if (!pair || !this.store) {
@@ -111,6 +153,11 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
     }
 
     const clampedLine = Math.min(line, Math.max(originalDocument.lineCount - 1, 0));
-    return uniqueGlossaryEntries(originalDocument.lineAt(clampedLine).text, glossary);
+    return glossaryEntriesStillNeeded(
+      originalDocument.lineAt(clampedLine).text,
+      translationLineText,
+      glossary,
+      countCheckEnabled
+    );
   }
 }

@@ -26,7 +26,9 @@ import {
   DEFAULT_TARGET_LANGUAGE_SETTING_KEY,
   GLOSSARY_AUTOCOMPLETE_ENABLED_SETTING_KEY,
   GLOSSARY_AUTOCOMPLETE_MATCH_MODE_SETTING_KEY,
+  GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
   GLOSSARY_SUGGEST_ENABLED_SETTING_KEY,
+  PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY
 } from "../core/constants";
 
@@ -39,7 +41,9 @@ const GLOSSARY_AUTOCOMPLETE_ITEM_ID = "glossaryAutocomplete.enabled";
 const TRANSLATION_ON_LEFT_ITEM_ID = "compareView.translationOnLeft";
 const GLOSSARY_PHONETIC_MATCH_ITEM_ID = "glossaryAutocomplete.matchMode.phonetic";
 const PUNCTUATION_SUGGEST_ITEM_ID = "punctuationSuggest.enabled";
+const PUNCTUATION_SUGGEST_COUNT_CHECK_ITEM_ID = "punctuationSuggest.countCheckEnabled";
 const GLOSSARY_SUGGEST_ITEM_ID = "glossarySuggest.enabled";
+const GLOSSARY_SUGGEST_COUNT_CHECK_ITEM_ID = "glossarySuggest.countCheckEnabled";
 const SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID = "singleLineSuggest.configureKeybinding";
 const DEFAULT_SOURCE_LANGUAGE_ITEM_ID = "defaultLanguage.source";
 const DEFAULT_TARGET_LANGUAGE_ITEM_ID = "defaultLanguage.target";
@@ -68,7 +72,9 @@ const BOOLEAN_SETTING_ITEM_KEYS: Record<string, string> = {
   [GLOSSARY_CONSISTENCY_CHECK_ITEM_ID]: GLOSSARY_CONSISTENCY_CHECK_ENABLED_SETTING_KEY,
   [TRANSLATION_ON_LEFT_ITEM_ID]: COMPARE_TRANSLATION_ON_LEFT_SETTING_KEY,
   [PUNCTUATION_SUGGEST_ITEM_ID]: PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY,
-  [GLOSSARY_SUGGEST_ITEM_ID]: GLOSSARY_SUGGEST_ENABLED_SETTING_KEY
+  [PUNCTUATION_SUGGEST_COUNT_CHECK_ITEM_ID]: PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
+  [GLOSSARY_SUGGEST_ITEM_ID]: GLOSSARY_SUGGEST_ENABLED_SETTING_KEY,
+  [GLOSSARY_SUGGEST_COUNT_CHECK_ITEM_ID]: GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY
 };
 
 const DEFAULT_LANGUAGE_FIELDS: Record<string, { label: string; settingKey: string; example: string }> = {
@@ -191,7 +197,9 @@ const GROUP_ITEM_IDS: Record<string, string[]> = {
   ],
   [SINGLE_LINE_SUGGEST_GROUP_ID]: [
     PUNCTUATION_SUGGEST_ITEM_ID,
+    PUNCTUATION_SUGGEST_COUNT_CHECK_ITEM_ID,
     GLOSSARY_SUGGEST_ITEM_ID,
+    GLOSSARY_SUGGEST_COUNT_CHECK_ITEM_ID,
     SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID
   ],
   [DEFAULT_LANGUAGE_GROUP_ID]: [DEFAULT_SOURCE_LANGUAGE_ITEM_ID, DEFAULT_TARGET_LANGUAGE_ITEM_ID]
@@ -333,12 +341,38 @@ class PunctuationSuggestSettingItem extends vscode.TreeItem {
   }
 }
 
+class PunctuationSuggestCountCheckSettingItem extends vscode.TreeItem {
+  constructor(enabled: boolean) {
+    super("依出現次數推薦", vscode.TreeItemCollapsibleState.None);
+    this.id = PUNCTUATION_SUGGEST_COUNT_CHECK_ITEM_ID;
+    this.tooltip =
+      "標點符號推薦是否比對出現次數：原文同一行某個標點出現幾次，就只在譯文這一行已填入的次數少於原文次數時才繼續推薦，次數補齊後就不再推薦。關閉則只看「有沒有出現過」，不論次數都會一直推薦。";
+    this.checkboxState = enabled
+      ? vscode.TreeItemCheckboxState.Checked
+      : vscode.TreeItemCheckboxState.Unchecked;
+    this.command = { command: TOGGLE_CHECKBOX_COMMAND_ID, title: "切換", arguments: [this] };
+  }
+}
+
 class GlossarySuggestSettingItem extends vscode.TreeItem {
   constructor(enabled: boolean) {
     super("詞彙", vscode.TreeItemCollapsibleState.None);
     this.id = GLOSSARY_SUGGEST_ITEM_ID;
     this.tooltip =
       "在比對畫面的「譯文」編輯器某一行輸入觸發文字時（或使用快捷鍵），是否推薦原文同一行出現過的詞彙表詞條譯名。跟「標點符號」共用同一組觸發文字與快捷鍵，結果會合併顯示在同一份推薦清單裡。";
+    this.checkboxState = enabled
+      ? vscode.TreeItemCheckboxState.Checked
+      : vscode.TreeItemCheckboxState.Unchecked;
+    this.command = { command: TOGGLE_CHECKBOX_COMMAND_ID, title: "切換", arguments: [this] };
+  }
+}
+
+class GlossarySuggestCountCheckSettingItem extends vscode.TreeItem {
+  constructor(enabled: boolean) {
+    super("依出現次數推薦", vscode.TreeItemCollapsibleState.None);
+    this.id = GLOSSARY_SUGGEST_COUNT_CHECK_ITEM_ID;
+    this.tooltip =
+      "詞彙推薦是否比對出現次數：原文同一行某詞條出現幾次，就只在譯文這一行已填入的對應譯名次數少於原文次數時才繼續推薦，次數補齊後就不再推薦。關閉則只看「有沒有出現過」，不論次數都會一直推薦。";
     this.checkboxState = enabled
       ? vscode.TreeItemCheckboxState.Checked
       : vscode.TreeItemCheckboxState.Unchecked;
@@ -471,6 +505,8 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         event.affectsConfiguration(COMPARE_TRANSLATION_ON_LEFT_SETTING_KEY) ||
         event.affectsConfiguration(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY) ||
+        event.affectsConfiguration(GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY) ||
+        event.affectsConfiguration(PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_SOURCE_LANGUAGE_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY) ||
         event.affectsConfiguration(CURSOR_SYNC_FOCUS_HIGHLIGHT_BACKGROUND_SETTING_KEY) ||
@@ -659,8 +695,16 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         );
       case PUNCTUATION_SUGGEST_ITEM_ID:
         return new PunctuationSuggestSettingItem(config.get<boolean>(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY, true));
+      case PUNCTUATION_SUGGEST_COUNT_CHECK_ITEM_ID:
+        return new PunctuationSuggestCountCheckSettingItem(
+          config.get<boolean>(PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true)
+        );
       case GLOSSARY_SUGGEST_ITEM_ID:
         return new GlossarySuggestSettingItem(config.get<boolean>(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY, true));
+      case GLOSSARY_SUGGEST_COUNT_CHECK_ITEM_ID:
+        return new GlossarySuggestCountCheckSettingItem(
+          config.get<boolean>(GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true)
+        );
       case SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID:
         return new ConfigureSingleLineSuggestKeybindingSettingItem();
       case DEFAULT_SOURCE_LANGUAGE_ITEM_ID:

@@ -1,9 +1,11 @@
 import * as vscode from "vscode";
 import { CompareView } from "../compareView";
 import {
+  PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_TRIGGER_TEXT_SETTING_KEY
 } from "../../core/constants";
+import { countOccurrences } from "../../core/countOccurrences";
 
 // 預設觸發文字：反引號在小說正文裡幾乎不會用到，且單一按鍵就能輸入，不容易跟
 // 使用者實際翻譯的內容搞混。使用者可以在設定裡改成其他文字。
@@ -21,6 +23,25 @@ export function getPunctuationSuggestTriggerText(): string {
 export function extractUniquePunctuation(lineText: string): string[] {
   const matches = lineText.match(/\p{P}/gu) ?? [];
   return Array.from(new Set(matches)).sort((a, b) => a.codePointAt(0)! - b.codePointAt(0)!);
+}
+
+// countCheckEnabled 開啟時依出現次數過濾：原文這個標點出現幾次，譯文這一行已經
+// 填入的次數達到同樣次數後，就不再推薦這個標點。關閉則回到只看「有沒有出現過」。
+function punctuationStillNeeded(
+  originalLineText: string,
+  translationLineText: string,
+  countCheckEnabled: boolean
+): string[] {
+  const marks = extractUniquePunctuation(originalLineText);
+  if (!countCheckEnabled) {
+    return marks;
+  }
+
+  const originalCounts = new Map<string, number>();
+  for (const mark of originalLineText.match(/\p{P}/gu) ?? []) {
+    originalCounts.set(mark, (originalCounts.get(mark) ?? 0) + 1);
+  }
+  return marks.filter((mark) => countOccurrences(translationLineText, mark) < (originalCounts.get(mark) ?? 0));
 }
 
 // 在「譯文」工作區某一行輸入設定好的觸發文字時，到目前比對中「原文」工作區的同一行
@@ -55,7 +76,20 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
       return new vscode.CompletionList([], false);
     }
 
-    const punctuations = this.punctuationOnCorrespondingOriginalLine(position.line);
+    // 計算次數時要排除剛打的觸發文字本身，只看它前後已經存在的譯文內容。
+    const lineEnd = new vscode.Position(position.line, document.lineAt(position.line).text.length);
+    const translationLineText =
+      linePrefix.slice(0, linePrefix.length - triggerText.length) +
+      document.getText(new vscode.Range(position, lineEnd));
+
+    const countCheckEnabled = vscode.workspace
+      .getConfiguration()
+      .get<boolean>(PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true);
+    const punctuations = this.punctuationOnCorrespondingOriginalLine(
+      position.line,
+      translationLineText,
+      countCheckEnabled
+    );
     if (punctuations.length === 0) {
       return new vscode.CompletionList([], false);
     }
@@ -75,7 +109,11 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
     return new vscode.CompletionList(items, true);
   }
 
-  private punctuationOnCorrespondingOriginalLine(line: number): string[] {
+  private punctuationOnCorrespondingOriginalLine(
+    line: number,
+    translationLineText: string,
+    countCheckEnabled: boolean
+  ): string[] {
     const pair = this.compareView.currentPair;
     if (!pair) {
       return [];
@@ -87,6 +125,6 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
       return [];
     }
     const clampedLine = Math.min(line, Math.max(originalDocument.lineCount - 1, 0));
-    return extractUniquePunctuation(originalDocument.lineAt(clampedLine).text);
+    return punctuationStillNeeded(originalDocument.lineAt(clampedLine).text, translationLineText, countCheckEnabled);
   }
 }

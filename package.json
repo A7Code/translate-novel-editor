@@ -555,10 +555,20 @@
           "default": true,
           "description": "在比對畫面的「譯文」編輯器某一行輸入觸發文字時，是否自動推薦原文同一行出現過的標點符號。"
         },
+        "novelTranslate.punctuationSuggest.countCheckEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "標點符號推薦是否比對出現次數：原文同一行某個標點出現幾次，就只在譯文這一行已填入的次數少於原文次數時才繼續推薦，次數補齊後就不再推薦。關閉則只看「有沒有出現過」，不論次數都會一直推薦。"
+        },
         "novelTranslate.glossarySuggest.enabled": {
           "type": "boolean",
           "default": true,
           "description": "在比對畫面的「譯文」編輯器某一行輸入觸發文字時，是否自動推薦原文同一行出現過的詞彙表詞條譯名。跟「標點符號推薦」共用同一組觸發文字與快捷鍵，結果會合併顯示在同一份推薦清單裡。"
+        },
+        "novelTranslate.glossarySuggest.countCheckEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "詞彙推薦是否比對出現次數：原文同一行某詞條出現幾次，就只在譯文這一行已填入的對應譯名次數少於原文次數時才繼續推薦，次數補齊後就不再推薦。關閉則只看「有沒有出現過」，不論次數都會一直推薦。"
         },
         "novelTranslate.punctuationSuggest.triggerText": {
           "type": "string",
