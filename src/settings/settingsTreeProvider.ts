@@ -1,6 +1,14 @@
 import * as vscode from "vscode";
 import { SCROLL_SYNC_ENABLED_SETTING_KEY } from "../compareView/extensions/scrollSyncExtension";
-import { CURSOR_SYNC_ENABLED_SETTING_KEY } from "../compareView/extensions/cursorSyncExtension";
+import {
+  CURSOR_SYNC_ENABLED_SETTING_KEY,
+  CURSOR_SYNC_FOCUS_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+  CURSOR_SYNC_FOCUS_HIGHLIGHT_BORDER_SETTING_KEY,
+  CURSOR_SYNC_FOCUS_HIGHLIGHT_TEXT_SETTING_KEY,
+  CURSOR_SYNC_TARGET_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+  CURSOR_SYNC_TARGET_HIGHLIGHT_BORDER_SETTING_KEY,
+  CURSOR_SYNC_TARGET_HIGHLIGHT_TEXT_SETTING_KEY
+} from "../compareView/extensions/cursorSyncExtension";
 import { LINE_ALIGNMENT_CHECK_ENABLED_SETTING_KEY } from "../compareView/extensions/lineAlignmentDiagnosticsExtension";
 import { GLOSSARY_HIGHLIGHT_ENABLED_SETTING_KEY } from "../glossary/integrations/glossaryHighlightExtension";
 import { GLOSSARY_CONSISTENCY_CHECK_ENABLED_SETTING_KEY } from "../glossary/integrations/consistencyDiagnosticsExtension";
@@ -35,11 +43,19 @@ const GLOSSARY_SUGGEST_ITEM_ID = "glossarySuggest.enabled";
 const SINGLE_LINE_SUGGEST_CONFIGURE_KEYBINDING_ITEM_ID = "singleLineSuggest.configureKeybinding";
 const DEFAULT_SOURCE_LANGUAGE_ITEM_ID = "defaultLanguage.source";
 const DEFAULT_TARGET_LANGUAGE_ITEM_ID = "defaultLanguage.target";
+const CURSOR_FOCUS_HIGHLIGHT_BACKGROUND_ITEM_ID = "compareCursorSync.focusHighlightColor.background";
+const CURSOR_FOCUS_HIGHLIGHT_BORDER_ITEM_ID = "compareCursorSync.focusHighlightColor.border";
+const CURSOR_FOCUS_HIGHLIGHT_TEXT_ITEM_ID = "compareCursorSync.focusHighlightColor.text";
+const CURSOR_TARGET_HIGHLIGHT_BACKGROUND_ITEM_ID = "compareCursorSync.targetHighlightColor.background";
+const CURSOR_TARGET_HIGHLIGHT_BORDER_ITEM_ID = "compareCursorSync.targetHighlightColor.border";
+const CURSOR_TARGET_HIGHLIGHT_TEXT_ITEM_ID = "compareCursorSync.targetHighlightColor.text";
 
 // 讓使用者點擊整個設定項目（不只是核取方塊本身）時也能切換開關。
 export const TOGGLE_CHECKBOX_COMMAND_ID = "novelTranslate.settingsTree.toggleCheckbox";
 // 點擊預設語言項目時開啟輸入框；只供樹狀項目內部呼叫，不列入命令面板。
 export const EDIT_DEFAULT_LANGUAGE_COMMAND_ID = "novelTranslate.settingsTree.editDefaultLanguage";
+// 點擊游標同步高亮顏色項目時開啟輸入框；只供樹狀項目內部呼叫，不列入命令面板。
+export const EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID = "novelTranslate.settingsTree.editCursorHighlightColor";
 
 // 單純「核取方塊 ↔ 布林設定鍵」一對一對應的項目，統一在這裡查表切換；
 // GLOSSARY_PHONETIC_MATCH_ITEM_ID 不在這裡，因為它對應的設定值不是布林（"phonetic"/"exact"）。
@@ -68,6 +84,51 @@ const DEFAULT_LANGUAGE_FIELDS: Record<string, { label: string; settingKey: strin
   }
 };
 
+// 游標同步時，焦點區（正在輸入的那一側）／對照區（另一側、被同步指到的那一行）
+// 要用什麼顏色標示；跟預設語言欄位同一套「點擊開輸入框、留空則不啟用（這裡是改用
+// 預設值）」的 pattern。label 不重複群組名稱裡已經有的「焦點／對照」，只描述顏色種類。
+const CURSOR_HIGHLIGHT_COLOR_FIELDS: Record<
+  string,
+  { label: string; settingKey: string; example: string; description: string }
+> = {
+  [CURSOR_FOCUS_HIGHLIGHT_BACKGROUND_ITEM_ID]: {
+    label: "底色",
+    settingKey: CURSOR_SYNC_FOCUS_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+    example: "#3794ff33、rgba(55,148,255,0.2)",
+    description: "目前焦點（正在輸入）的那一側編輯器，游標所在那一行的底色"
+  },
+  [CURSOR_FOCUS_HIGHLIGHT_BORDER_ITEM_ID]: {
+    label: "外框色",
+    settingKey: CURSOR_SYNC_FOCUS_HIGHLIGHT_BORDER_SETTING_KEY,
+    example: "#3794ff",
+    description: "目前焦點（正在輸入）的那一側編輯器，游標所在那一行的外框顏色"
+  },
+  [CURSOR_FOCUS_HIGHLIGHT_TEXT_ITEM_ID]: {
+    label: "文字色",
+    settingKey: CURSOR_SYNC_FOCUS_HIGHLIGHT_TEXT_SETTING_KEY,
+    example: "#ffffff",
+    description: "目前焦點（正在輸入）的那一側編輯器，游標所在那一行的文字顏色"
+  },
+  [CURSOR_TARGET_HIGHLIGHT_BACKGROUND_ITEM_ID]: {
+    label: "底色",
+    settingKey: CURSOR_SYNC_TARGET_HIGHLIGHT_BACKGROUND_SETTING_KEY,
+    example: "#3794ff33、rgba(55,148,255,0.2)",
+    description: "另一側（對照、非焦點）編輯器被同步指到的那一行的底色"
+  },
+  [CURSOR_TARGET_HIGHLIGHT_BORDER_ITEM_ID]: {
+    label: "外框色",
+    settingKey: CURSOR_SYNC_TARGET_HIGHLIGHT_BORDER_SETTING_KEY,
+    example: "#3794ff",
+    description: "另一側（對照、非焦點）編輯器被同步指到的那一行的外框顏色"
+  },
+  [CURSOR_TARGET_HIGHLIGHT_TEXT_ITEM_ID]: {
+    label: "文字色",
+    settingKey: CURSOR_SYNC_TARGET_HIGHLIGHT_TEXT_SETTING_KEY,
+    example: "#ffffff",
+    description: "另一側（對照、非焦點）編輯器被同步指到的那一行的文字顏色"
+  }
+};
+
 // 群組節點的 id，同時也是記住展開狀態用的 key。
 const COMPARE_VIEW_GROUP_ID = "group.compareView";
 const GLOSSARY_GROUP_ID = "group.glossary";
@@ -81,6 +142,11 @@ const GLOSSARY_CATEGORY_WORK_PREFIX = "glossaryCategoryGroup/";
 const AUTOCOMPLETE_SETTINGS_GROUP_ID = "group.autocompleteSettings";
 const SINGLE_LINE_SUGGEST_GROUP_ID = "group.autocompleteSettings.singleLineSuggest";
 const DEFAULT_LANGUAGE_GROUP_ID = "group.defaultLanguage";
+// 「比對畫面設定」底下的子群組：游標同步時，焦點區（正在輸入的那一側）跟對照區
+// （另一側、被同步指到的那一行）的顏色設定，各自收在一起、預設收合，避免跟上面
+// 幾個常用開關擠在同一層。
+const CURSOR_FOCUS_HIGHLIGHT_GROUP_ID = "group.compareView.cursorFocusHighlight";
+const CURSOR_TARGET_HIGHLIGHT_GROUP_ID = "group.compareView.cursorTargetHighlight";
 
 // 最上層（根節點）會列出的群組。
 const ROOT_GROUP_IDS = [
@@ -92,8 +158,11 @@ const ROOT_GROUP_IDS = [
 
 // 群組底下是「其他群組」而不是設定項目時用這張表（跟 GROUP_ITEM_IDS 分開維護，
 // 因為兩者 getChildren() 時建立子節點的方式不同：一個是群組節點、一個是設定項目）。
+// 一個群組可以同時在這張表（有子群組）跟 GROUP_ITEM_IDS（有設定項目）裡出現，
+// getChildren() 會把兩邊的子節點合併顯示，COMPARE_VIEW_GROUP_ID 就是這種情況。
 const SUBGROUP_CHILDREN: Record<string, string[]> = {
-  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [SINGLE_LINE_SUGGEST_GROUP_ID, GLOSSARY_CATEGORY_GROUP_ID]
+  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [SINGLE_LINE_SUGGEST_GROUP_ID, GLOSSARY_CATEGORY_GROUP_ID],
+  [COMPARE_VIEW_GROUP_ID]: [CURSOR_FOCUS_HIGHLIGHT_GROUP_ID, CURSOR_TARGET_HIGHLIGHT_GROUP_ID]
 };
 
 // 各群組底下有哪些設定項目 id，用於 getParent() 往上找父節點。
@@ -103,6 +172,16 @@ const GROUP_ITEM_IDS: Record<string, string[]> = {
     SCROLL_SYNC_ITEM_ID,
     CURSOR_SYNC_ITEM_ID,
     LINE_ALIGNMENT_CHECK_ITEM_ID
+  ],
+  [CURSOR_FOCUS_HIGHLIGHT_GROUP_ID]: [
+    CURSOR_FOCUS_HIGHLIGHT_BACKGROUND_ITEM_ID,
+    CURSOR_FOCUS_HIGHLIGHT_BORDER_ITEM_ID,
+    CURSOR_FOCUS_HIGHLIGHT_TEXT_ITEM_ID
+  ],
+  [CURSOR_TARGET_HIGHLIGHT_GROUP_ID]: [
+    CURSOR_TARGET_HIGHLIGHT_BACKGROUND_ITEM_ID,
+    CURSOR_TARGET_HIGHLIGHT_BORDER_ITEM_ID,
+    CURSOR_TARGET_HIGHLIGHT_TEXT_ITEM_ID
   ],
   [GLOSSARY_GROUP_ID]: [
     GLOSSARY_AUTOCOMPLETE_ITEM_ID,
@@ -119,6 +198,8 @@ const GROUP_ITEM_IDS: Record<string, string[]> = {
 };
 const GROUP_LABELS: Record<string, string> = {
   [COMPARE_VIEW_GROUP_ID]: "比對畫面設定",
+  [CURSOR_FOCUS_HIGHLIGHT_GROUP_ID]: "焦點區",
+  [CURSOR_TARGET_HIGHLIGHT_GROUP_ID]: "對照區",
   [GLOSSARY_GROUP_ID]: "詞彙表設定",
   [GLOSSARY_CATEGORY_GROUP_ID]: "詞語分類選擇",
   [AUTOCOMPLETE_SETTINGS_GROUP_ID]: "自動補完設定",
@@ -309,6 +390,23 @@ class DefaultLanguageSettingItem extends vscode.TreeItem {
   }
 }
 
+// 同樣不用核取方塊：有填值就是自訂顏色，留空就是改用預設值（跟隨目前的 VS Code 佈景主題）。
+class CursorHighlightColorSettingItem extends vscode.TreeItem {
+  constructor(itemId: string, value: string) {
+    const field = CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId];
+    super(field.label, vscode.TreeItemCollapsibleState.None);
+    this.id = itemId;
+    this.description = value || "預設（跟隨佈景主題）";
+    this.iconPath = new vscode.ThemeIcon("symbol-color");
+    this.tooltip = `${field.description}。CSS 顏色字串（例如 ${field.example}），點擊修改，留空則使用預設值。`;
+    this.command = {
+      command: EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID,
+      title: "修改顏色",
+      arguments: [itemId]
+    };
+  }
+}
+
 // 「詞語分類選擇」群組底下，每個有詞彙的作品各自一個子群組，展開後才是該作品的分類開關。
 // 節點本身也是個核取方塊：這是「作品（大類型）」總開關，關閉後不論底下分類開關如何都
 // 不查詢，跟下一層的分類（小類型）開關分屬不同層級、互不取代，由 GlossaryCompletionProvider
@@ -374,7 +472,13 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         event.affectsConfiguration(PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(GLOSSARY_SUGGEST_ENABLED_SETTING_KEY) ||
         event.affectsConfiguration(DEFAULT_SOURCE_LANGUAGE_SETTING_KEY) ||
-        event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY)
+        event.affectsConfiguration(DEFAULT_TARGET_LANGUAGE_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_FOCUS_HIGHLIGHT_BACKGROUND_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_FOCUS_HIGHLIGHT_BORDER_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_FOCUS_HIGHLIGHT_TEXT_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_TARGET_HIGHLIGHT_BACKGROUND_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_TARGET_HIGHLIGHT_BORDER_SETTING_KEY) ||
+        event.affectsConfiguration(CURSOR_SYNC_TARGET_HIGHLIGHT_TEXT_SETTING_KEY)
       ) {
         this.emitter.fire();
       }
@@ -405,19 +509,26 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     if (!element) {
       return ROOT_GROUP_IDS.map((groupId) => this.createGroupItem(groupId));
     }
-    if (element.id && element.id in SUBGROUP_CHILDREN) {
-      return SUBGROUP_CHILDREN[element.id].map((groupId) => this.createGroupItem(groupId));
-    }
     if (element.id === GLOSSARY_CATEGORY_GROUP_ID) {
       return this.createGlossaryCategoryWorkGroups();
     }
     if (element instanceof GlossaryCategoryWorkGroupItem) {
       return this.createGlossaryCategoryToggleItems(element.workId);
     }
-    if (element.id && element.id in GROUP_ITEM_IDS) {
-      return GROUP_ITEM_IDS[element.id]
-        .map((itemId) => this.createSettingItem(itemId))
-        .filter((item): item is vscode.TreeItem => item !== undefined);
+    // 一個群組可能同時有子群組（SUBGROUP_CHILDREN）跟設定項目（GROUP_ITEM_IDS），
+    // 例如「比對畫面設定」底下既有同步捲動／同步游標行這些開關，也有焦點區／對照區
+    // 這兩個顏色子群組，兩邊都要顯示，不是互斥關係。
+    if (element.id) {
+      const subgroupIds = SUBGROUP_CHILDREN[element.id] ?? [];
+      const itemIds = GROUP_ITEM_IDS[element.id] ?? [];
+      if (subgroupIds.length > 0 || itemIds.length > 0) {
+        return [
+          ...itemIds
+            .map((itemId) => this.createSettingItem(itemId))
+            .filter((item): item is vscode.TreeItem => item !== undefined),
+          ...subgroupIds.map((groupId) => this.createGroupItem(groupId))
+        ];
+      }
     }
     return [];
   }
@@ -558,6 +669,16 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
           itemId,
           config.get<string>(DEFAULT_LANGUAGE_FIELDS[itemId].settingKey, "").trim()
         );
+      case CURSOR_FOCUS_HIGHLIGHT_BACKGROUND_ITEM_ID:
+      case CURSOR_FOCUS_HIGHLIGHT_BORDER_ITEM_ID:
+      case CURSOR_FOCUS_HIGHLIGHT_TEXT_ITEM_ID:
+      case CURSOR_TARGET_HIGHLIGHT_BACKGROUND_ITEM_ID:
+      case CURSOR_TARGET_HIGHLIGHT_BORDER_ITEM_ID:
+      case CURSOR_TARGET_HIGHLIGHT_TEXT_ITEM_ID:
+        return new CursorHighlightColorSettingItem(
+          itemId,
+          config.get<string>(CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId].settingKey, "").trim()
+        );
       default:
         return undefined;
     }
@@ -606,6 +727,24 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     const config = vscode.workspace.getConfiguration();
     const value = await vscode.window.showInputBox({
       prompt: `預設${field.label}代碼（留空則不啟用）`,
+      placeHolder: `例如 ${field.example}`,
+      value: config.get<string>(field.settingKey, "")
+    });
+    if (value === undefined) {
+      return;
+    }
+    await config.update(field.settingKey, value.trim() || undefined, vscode.ConfigurationTarget.Global);
+  }
+
+  // 按 Esc 取消時不變更；確認空白內容則清除設定，改用預設值（跟隨佈景主題）。
+  async editCursorHighlightColor(itemId: string): Promise<void> {
+    const field = CURSOR_HIGHLIGHT_COLOR_FIELDS[itemId];
+    if (!field) {
+      return;
+    }
+    const config = vscode.workspace.getConfiguration();
+    const value = await vscode.window.showInputBox({
+      prompt: `${field.label}（CSS 顏色字串，留空則使用預設值並跟隨佈景主題）`,
       placeHolder: `例如 ${field.example}`,
       value: config.get<string>(field.settingKey, "")
     });

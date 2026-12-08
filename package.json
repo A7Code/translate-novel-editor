@@ -485,6 +485,36 @@
           "default": true,
           "description": "開啟原文／譯文比對畫面時，是否把焦點編輯器的游標行同步到另一側編輯器。"
         },
+        "novelTranslate.compareCursorSync.focusHighlightBackgroundColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，目前焦點（正在輸入）編輯器裡游標所在那一行使用的底色（CSS 顏色字串，例如 #3794ff33 或 rgba(55,148,255,0.2)）。留空則使用預設值，自動跟隨目前的 VS Code 佈景主題。"
+        },
+        "novelTranslate.compareCursorSync.focusHighlightBorderColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，目前焦點（正在輸入）編輯器裡游標所在那一行使用的外框顏色（CSS 顏色字串，例如 #3794ff）。留空則使用預設值，自動跟隨目前的 VS Code 佈景主題。"
+        },
+        "novelTranslate.compareCursorSync.focusHighlightTextColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，目前焦點（正在輸入）編輯器裡游標所在那一行使用的文字顏色（CSS 顏色字串，例如 #ffffff）。留空則不覆蓋文字顏色，維持原本的語法標示色。"
+        },
+        "novelTranslate.compareCursorSync.targetHighlightBackgroundColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，另一側（對照、非焦點）編輯器被指到的那一行使用的底色（CSS 顏色字串，例如 #3794ff33 或 rgba(55,148,255,0.2)）。留空則使用預設值，自動跟隨目前的 VS Code 佈景主題。"
+        },
+        "novelTranslate.compareCursorSync.targetHighlightBorderColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，另一側（對照、非焦點）編輯器被指到的那一行使用的外框顏色（CSS 顏色字串，例如 #3794ff）。留空則使用預設值，自動跟隨目前的 VS Code 佈景主題。"
+        },
+        "novelTranslate.compareCursorSync.targetHighlightTextColor": {
+          "type": "string",
+          "default": "",
+          "description": "游標同步時，另一側（對照、非焦點）編輯器被指到的那一行使用的文字顏色（CSS 顏色字串，例如 #ffffff）。留空則不覆蓋文字顏色，維持原本的語法標示色。"
+        },
         "novelTranslate.lineAlignmentCheck.enabled": {
           "type": "boolean",
           "default": true,
