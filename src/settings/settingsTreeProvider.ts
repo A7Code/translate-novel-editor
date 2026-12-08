@@ -14,12 +14,13 @@ import { GLOSSARY_HIGHLIGHT_ENABLED_SETTING_KEY } from "../glossary/integrations
 import { GLOSSARY_CONSISTENCY_CHECK_ENABLED_SETTING_KEY } from "../glossary/integrations/consistencyDiagnosticsExtension";
 import { SidebarSectionStateStore } from "../core/sidebarStateStore";
 import { ProjectStore } from "../core/projectStore";
-import { WorkConfig } from "../core/types";
+import { PunctuationGroup, WorkConfig } from "../core/types";
 import {
   getCategoryCountsByUsage,
   isCategoryEnabled,
   isWorkGlossaryAutocompleteEnabled
 } from "../glossary/glossaryCategories";
+import { formatPunctuationGroupLabel } from "../compareView/extensions/punctuationGroups";
 import {
   COMPARE_TRANSLATION_ON_LEFT_SETTING_KEY,
   DEFAULT_SOURCE_LANGUAGE_SETTING_KEY,
@@ -60,6 +61,12 @@ export const TOGGLE_CHECKBOX_COMMAND_ID = "novelTranslate.settingsTree.toggleChe
 export const EDIT_DEFAULT_LANGUAGE_COMMAND_ID = "novelTranslate.settingsTree.editDefaultLanguage";
 // 點擊游標同步高亮顏色項目時開啟輸入框；只供樹狀項目內部呼叫，不列入命令面板。
 export const EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID = "novelTranslate.settingsTree.editCursorHighlightColor";
+// 點擊「新增分組…」項目時開啟新增流程；只供樹狀項目內部呼叫，不列入命令面板。
+export const ADD_PUNCTUATION_GROUP_COMMAND_ID = "novelTranslate.settingsTree.addPunctuationGroup";
+// 點擊既有分組項目時開啟修改流程；只供樹狀項目內部呼叫，不列入命令面板。
+export const EDIT_PUNCTUATION_GROUP_COMMAND_ID = "novelTranslate.settingsTree.editPunctuationGroup";
+// 分組項目右側的刪除圖示；透過 view/item/context 選單呼叫，VS Code 會自動帶入該節點。
+export const DELETE_PUNCTUATION_GROUP_COMMAND_ID = "novelTranslate.settingsTree.deletePunctuationGroup";
 
 // 單純「核取方塊 ↔ 布林設定鍵」一對一對應的項目，統一在這裡查表切換；
 // GLOSSARY_PHONETIC_MATCH_ITEM_ID 不在這裡，因為它對應的設定值不是布林（"phonetic"/"exact"）。
@@ -143,6 +150,12 @@ const GLOSSARY_GROUP_ID = "group.glossary";
 // 且會隨 project.json 持久化、下次開啟工作區時自動套用。
 const GLOSSARY_CATEGORY_GROUP_ID = "group.glossaryCategories";
 const GLOSSARY_CATEGORY_WORK_PREFIX = "glossaryCategoryGroup/";
+// 「標點符號分組設定」：跨作品共用的標點符號比對分組清單，存在 project.json 的專案層級
+// （ProjectStore.addPunctuationGroup／updatePunctuationGroup／deletePunctuationGroup），
+// 不屬於任何單一作品，所有作品都套用同一套分組。
+const PUNCTUATION_GROUPS_GROUP_ID = "group.punctuationGroups";
+const PUNCTUATION_GROUP_PREFIX = "punctuationGroup/";
+const PUNCTUATION_GROUP_ADD_ITEM_ID = "punctuationGroups.add";
 // 「自動補完設定」底下的子群組：單行推薦（標點符號／詞彙 兩個開關＋共用的快捷鍵設定）
 // 跟詞語分類選擇都收在這裡。
 const AUTOCOMPLETE_SETTINGS_GROUP_ID = "group.autocompleteSettings";
@@ -167,7 +180,11 @@ const ROOT_GROUP_IDS = [
 // 一個群組可以同時在這張表（有子群組）跟 GROUP_ITEM_IDS（有設定項目）裡出現，
 // getChildren() 會把兩邊的子節點合併顯示，COMPARE_VIEW_GROUP_ID 就是這種情況。
 const SUBGROUP_CHILDREN: Record<string, string[]> = {
-  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [SINGLE_LINE_SUGGEST_GROUP_ID, GLOSSARY_CATEGORY_GROUP_ID],
+  [AUTOCOMPLETE_SETTINGS_GROUP_ID]: [
+    SINGLE_LINE_SUGGEST_GROUP_ID,
+    GLOSSARY_CATEGORY_GROUP_ID,
+    PUNCTUATION_GROUPS_GROUP_ID
+  ],
   [COMPARE_VIEW_GROUP_ID]: [CURSOR_FOCUS_HIGHLIGHT_GROUP_ID, CURSOR_TARGET_HIGHLIGHT_GROUP_ID]
 };
 
@@ -210,6 +227,7 @@ const GROUP_LABELS: Record<string, string> = {
   [CURSOR_TARGET_HIGHLIGHT_GROUP_ID]: "對照區",
   [GLOSSARY_GROUP_ID]: "詞彙表設定",
   [GLOSSARY_CATEGORY_GROUP_ID]: "詞語分類選擇",
+  [PUNCTUATION_GROUPS_GROUP_ID]: "標點符號分組設定",
   [AUTOCOMPLETE_SETTINGS_GROUP_ID]: "自動補完設定",
   [SINGLE_LINE_SUGGEST_GROUP_ID]: "單行推薦",
   [DEFAULT_LANGUAGE_GROUP_ID]: "新增作品預設語言"
@@ -231,6 +249,10 @@ function glossaryCategoryWorkGroupId(workId: string): string {
 
 function glossaryCategoryToggleId(workId: string, category: string): string {
   return `${glossaryCategoryWorkGroupId(workId)}/category/${encodeURIComponent(category)}`;
+}
+
+function punctuationGroupItemId(groupId: string): string {
+  return `${PUNCTUATION_GROUP_PREFIX}${groupId}`;
 }
 
 class SettingsGroupItem extends vscode.TreeItem {
@@ -482,6 +504,35 @@ class GlossaryCategoryToggleItem extends vscode.TreeItem {
   }
 }
 
+// 單一標點符號分組的項目：點擊開啟修改流程（輸入框，預填目前的字元與名稱），
+// 右側的刪除圖示（見 package.json 的 view/item/context）則呼叫 DELETE_PUNCTUATION_GROUP_COMMAND_ID。
+class PunctuationGroupItem extends vscode.TreeItem {
+  readonly groupId: string;
+
+  constructor(group: PunctuationGroup) {
+    super(formatPunctuationGroupLabel(group), vscode.TreeItemCollapsibleState.None);
+    this.groupId = group.id;
+    this.id = punctuationGroupItemId(group.id);
+    this.contextValue = "settingsPunctuationGroup";
+    this.description = `${group.marks.length} 個標點符號`;
+    this.tooltip = `視為同一標點的字元：${group.marks.join(" ")}\n計算出現次數時會合併計為同一種。點擊修改，或用右側圖示刪除整個分組。`;
+    this.iconPath = new vscode.ThemeIcon("symbol-operator");
+    this.command = { command: EDIT_PUNCTUATION_GROUP_COMMAND_ID, title: "修改分組", arguments: [group.id] };
+  }
+}
+
+// 不是核取方塊、也不是既有分組，單純一個可點擊的「新增」項目，固定排在分組清單最後面。
+class AddPunctuationGroupItem extends vscode.TreeItem {
+  constructor() {
+    super("新增分組…", vscode.TreeItemCollapsibleState.None);
+    this.id = PUNCTUATION_GROUP_ADD_ITEM_ID;
+    this.tooltip =
+      "新增一組視為同一標點符號的字元（例如日文的「、」、中文的「，」、英文的「,」），計算出現次數時會合併計為同一種；不會影響自動推薦清單本身列出的字元。";
+    this.iconPath = new vscode.ThemeIcon("add");
+    this.command = { command: ADD_PUNCTUATION_GROUP_COMMAND_ID, title: "新增分組" };
+  }
+}
+
 export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.TreeItem>, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.emitter.event;
@@ -551,6 +602,9 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     if (element instanceof GlossaryCategoryWorkGroupItem) {
       return this.createGlossaryCategoryToggleItems(element.workId);
     }
+    if (element.id === PUNCTUATION_GROUPS_GROUP_ID) {
+      return this.createPunctuationGroupItems();
+    }
     // 一個群組可能同時有子群組（SUBGROUP_CHILDREN）跟設定項目（GROUP_ITEM_IDS），
     // 例如「比對畫面設定」底下既有同步捲動／同步游標行這些開關，也有焦點區／對照區
     // 這兩個顏色子群組，兩邊都要顯示，不是互斥關係。
@@ -579,6 +633,9 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     }
     if (element instanceof GlossaryCategoryWorkGroupItem) {
       return this.createGroupItem(GLOSSARY_CATEGORY_GROUP_ID);
+    }
+    if (element instanceof PunctuationGroupItem || element instanceof AddPunctuationGroupItem) {
+      return this.createGroupItem(PUNCTUATION_GROUPS_GROUP_ID);
     }
     for (const [parentGroupId, childGroupIds] of Object.entries(SUBGROUP_CHILDREN)) {
       if (childGroupIds.includes(element.id)) {
@@ -615,6 +672,14 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         }
       }
       return undefined;
+    }
+    if (id === PUNCTUATION_GROUP_ADD_ITEM_ID) {
+      return new AddPunctuationGroupItem();
+    }
+    if (id.startsWith(PUNCTUATION_GROUP_PREFIX)) {
+      const config = await this.projectStore?.load();
+      const group = config?.punctuationGroups?.find((candidate) => punctuationGroupItemId(candidate.id) === id);
+      return group ? new PunctuationGroupItem(group) : undefined;
     }
     return this.createSettingItem(id);
   }
@@ -666,6 +731,12 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
     const config = await this.projectStore?.load();
     const work = config?.works.find((candidate) => candidate.id === workId);
     return work ? this.createGlossaryCategoryWorkGroupItem(work) : undefined;
+  }
+
+  private async createPunctuationGroupItems(): Promise<vscode.TreeItem[]> {
+    const config = await this.projectStore?.load();
+    const groups = config?.punctuationGroups ?? [];
+    return [...groups.map((group) => new PunctuationGroupItem(group)), new AddPunctuationGroupItem()];
   }
 
   private createSettingItem(itemId: string): vscode.TreeItem | undefined {
@@ -805,5 +876,101 @@ export class SettingsTreeProvider implements vscode.TreeDataProvider<vscode.Tree
         ? vscode.TreeItemCheckboxState.Unchecked
         : vscode.TreeItemCheckboxState.Checked;
     await this.handleCheckboxChange(item, next);
+  }
+
+  // 點擊「新增分組…」時觸發：先問要視為同一標點的字元，再問分組名稱（可留空），
+  // 任一步驟按 Esc 取消都整個放棄新增，不會留下半完成的分組。
+  async addPunctuationGroup(): Promise<void> {
+    if (!this.projectStore) {
+      vscode.window.showErrorMessage("請先開啟一個工作區資料夾。");
+      return;
+    }
+
+    const marks = await this.promptPunctuationMarks();
+    if (marks === undefined) {
+      return;
+    }
+    const label = await this.promptPunctuationGroupLabel();
+    if (label === undefined) {
+      return;
+    }
+
+    await this.projectStore.addPunctuationGroup(marks, label);
+    this.emitter.fire();
+  }
+
+  // 點擊既有分組項目時觸發：輸入框會預填目前的字元與名稱，確認後整組覆蓋。
+  async editPunctuationGroup(groupId: string): Promise<void> {
+    if (!this.projectStore) {
+      return;
+    }
+    const config = await this.projectStore.load();
+    const group = config.punctuationGroups?.find((candidate) => candidate.id === groupId);
+    if (!group) {
+      return;
+    }
+
+    const marks = await this.promptPunctuationMarks(group.marks);
+    if (marks === undefined) {
+      return;
+    }
+    const label = await this.promptPunctuationGroupLabel(group.label);
+    if (label === undefined) {
+      return;
+    }
+
+    await this.projectStore.updatePunctuationGroup(groupId, marks, label);
+    this.emitter.fire();
+  }
+
+  // 分組項目右側的刪除圖示觸發；跟刪除詞條一樣先跳確認視窗，避免手滑誤刪整組設定。
+  async deletePunctuationGroup(item?: vscode.TreeItem): Promise<void> {
+    if (!this.projectStore || !(item instanceof PunctuationGroupItem)) {
+      return;
+    }
+    const config = await this.projectStore.load();
+    const group = config.punctuationGroups?.find((candidate) => candidate.id === item.groupId);
+    if (!group) {
+      return;
+    }
+
+    const confirmed = await vscode.window.showWarningMessage(
+      `確定要刪除標點符號分組「${formatPunctuationGroupLabel(group)}」嗎？`,
+      { modal: true },
+      "刪除"
+    );
+    if (confirmed !== "刪除") {
+      return;
+    }
+
+    await this.projectStore.deletePunctuationGroup(item.groupId);
+    this.emitter.fire();
+  }
+
+  // 至少要兩個字元才有分組的意義（一個字元自成一組，跟不設定分組的結果相同）。
+  // 按 Esc 取消整個流程；existingMarks 有值代表修改既有分組，輸入框會預填目前的字元。
+  private async promptPunctuationMarks(existingMarks?: readonly string[]): Promise<string[] | undefined> {
+    const value = await vscode.window.showInputBox({
+      prompt: "輸入要視為同一標點符號的字元，用空白分隔",
+      placeHolder: "例如：， 、 ,",
+      value: existingMarks?.join(" "),
+      validateInput: (value) => {
+        const marks = value.trim().split(/\s+/).filter(Boolean);
+        return marks.length >= 2 ? undefined : "請輸入至少兩個標點符號，用空白分隔";
+      }
+    });
+    if (value === undefined) {
+      return undefined;
+    }
+    return value.trim().split(/\s+/).filter(Boolean);
+  }
+
+  // 名稱純粹是畫面顯示用，留空則改用組內標點符號本身當標籤（見 formatPunctuationGroupLabel）。
+  private async promptPunctuationGroupLabel(existingLabel?: string): Promise<string | undefined> {
+    const value = await vscode.window.showInputBox({
+      prompt: "分組名稱（可留空，留空則顯示組內的標點符號）",
+      value: existingLabel
+    });
+    return value;
   }
 }

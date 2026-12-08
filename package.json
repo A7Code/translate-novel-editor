@@ -203,6 +203,12 @@
         "icon": "$(keyboard)"
       },
       {
+        "command": "novelTranslate.settingsTree.deletePunctuationGroup",
+        "title": "小說翻譯：刪除標點符號分組",
+        "category": "小說翻譯",
+        "icon": "$(trash)"
+      },
+      {
         "command": "novelTranslate.submitComment",
         "title": "送出",
         "category": "小說翻譯",
@@ -407,6 +413,11 @@
         {
           "command": "novelTranslate.configurePunctuationSuggestKeybinding",
           "when": "view == novelTranslate.settings && viewItem == settingsPunctuationKeybinding",
+          "group": "inline"
+        },
+        {
+          "command": "novelTranslate.settingsTree.deletePunctuationGroup",
+          "when": "view == novelTranslate.settings && viewItem == settingsPunctuationGroup",
           "group": "inline"
         }
       ],

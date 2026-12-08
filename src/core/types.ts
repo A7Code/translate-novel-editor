@@ -52,11 +52,24 @@ export interface WorkConfig {
   glossaryAutocompleteEnabled?: boolean;
 }
 
+// 標點符號比對分組：同一組內的標點符號（例如日文的「、」、中文的「，」、英文的 ","）
+// 在計算出現次數時視為同一種、合併計算總和，不要求完全相同字元。只影響「依出現次數過濾」
+// 這一步的計數結果，自動推薦清單本身仍然只列出原文那一行實際出現的字元，不會被取代。
+export interface PunctuationGroup {
+  id: string;
+  /** 使用者自訂的分組名稱，留空則畫面上以組內標點符號本身顯示。 */
+  label?: string;
+  /** 視為同一標點的字元清單，例如 ["，", "、", ","]。 */
+  marks: string[];
+}
+
 export interface ProjectConfig {
   version: 1;
   works: WorkConfig[];
   /** 跨作品共用的詞彙分類名稱清單；新增/編輯詞條填了分類時會自動記錄進來，供其他作品選用，不用重新輸入。 */
   categories?: string[];
+  /** 跨作品共用的標點符號比對分組清單。 */
+  punctuationGroups?: PunctuationGroup[];
 }
 
 export interface CommentData {

@@ -9,8 +9,11 @@ import {
 import { GlossaryManagerPanel } from "./glossary/glossaryManagerPanel";
 import { WorkManagerPanel } from "./work/workManagerPanel";
 import {
+  ADD_PUNCTUATION_GROUP_COMMAND_ID,
+  DELETE_PUNCTUATION_GROUP_COMMAND_ID,
   EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID,
   EDIT_DEFAULT_LANGUAGE_COMMAND_ID,
+  EDIT_PUNCTUATION_GROUP_COMMAND_ID,
   SettingsTreeProvider,
   TOGGLE_CHECKBOX_COMMAND_ID
 } from "./settings/settingsTreeProvider";
@@ -151,6 +154,15 @@ export function activate(context: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand(EDIT_CURSOR_HIGHLIGHT_COLOR_COMMAND_ID, (itemId: string) =>
       safeRun(settingsTreeProvider.editCursorHighlightColor(itemId), "修改游標指示行顏色")
+    ),
+    vscode.commands.registerCommand(ADD_PUNCTUATION_GROUP_COMMAND_ID, () =>
+      safeRun(settingsTreeProvider.addPunctuationGroup(), "新增標點符號分組")
+    ),
+    vscode.commands.registerCommand(EDIT_PUNCTUATION_GROUP_COMMAND_ID, (groupId: string) =>
+      safeRun(settingsTreeProvider.editPunctuationGroup(groupId), "修改標點符號分組")
+    ),
+    vscode.commands.registerCommand(DELETE_PUNCTUATION_GROUP_COMMAND_ID, (item?: vscode.TreeItem) =>
+      safeRun(settingsTreeProvider.deletePunctuationGroup(item), "刪除標點符號分組")
     ),
 
     // 記住使用者展開／收合了哪些節點、最後選了哪個項目，下次開啟畫面時套用同樣的狀態。
@@ -327,7 +339,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.languages.registerCompletionItemProvider(
       { language: TRANSLATION_LANGUAGE_ID },
-      new PunctuationSuggestCompletionProvider(compareView)
+      new PunctuationSuggestCompletionProvider(compareView, projectStore)
     ),
 
     vscode.languages.registerCompletionItemProvider(

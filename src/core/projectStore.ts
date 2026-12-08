@@ -1,7 +1,15 @@
 import * as vscode from "vscode";
 import { posix as posixPath } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ChapterConfig, EpubExtractVersion, EpubSourceInfo, GlossaryEntry, ProjectConfig, WorkConfig } from "./types";
+import {
+  ChapterConfig,
+  EpubExtractVersion,
+  EpubSourceInfo,
+  GlossaryEntry,
+  ProjectConfig,
+  PunctuationGroup,
+  WorkConfig
+} from "./types";
 import { getInitialPinyin } from "./pinyinUtil";
 import { JsonFileStore } from "./jsonFileStore";
 import { createWorkspaceFileOps } from "./workspaceFileOps";
@@ -20,6 +28,20 @@ function commentFilePathFor(workId: string, chapterId: string): string {
 
 function isProjectConfig(value: unknown): value is ProjectConfig {
   return typeof value === "object" && value !== null && Array.isArray((value as ProjectConfig).works);
+}
+
+// 去除重複、空白字元，並保留輸入順序，供標點符號分組的新增／修改共用。
+function dedupeMarks(marks: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const mark of marks) {
+    const trimmed = mark.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
 }
 
 function swapWithNeighbor<T>(items: T[], index: number, delta: -1 | 1): boolean {
@@ -82,6 +104,7 @@ export class ProjectStore {
     const result = await this.files.readJson(PROJECT_CONFIG_RELATIVE_PATH, isProjectConfig);
     const config: ProjectConfig = result.kind === "ok" ? result.value : { version: 1, works: [] };
     config.categories ??= [];
+    config.punctuationGroups ??= [];
     for (const work of config.works) {
       work.glossary ??= [];
       work.disabledGlossaryCategories ??= [];
@@ -411,6 +434,49 @@ export class ProjectStore {
     const config = await this.loadForWrite();
     const work = this.findWork(config, workId);
     work.glossaryAutocompleteEnabled = enabled;
+    await this.save(config);
+  }
+
+  // 新增一組標點符號比對分組：組內列出的字元之後計算出現次數時會合併計為同一種。
+  // 跨作品共用，存在 project.json 的專案層級，不屬於任何單一作品。
+  async addPunctuationGroup(marks: string[], label?: string): Promise<PunctuationGroup> {
+    const config = await this.loadForWrite();
+    const dedupedMarks = dedupeMarks(marks);
+    if (dedupedMarks.length === 0) {
+      throw new Error("分組至少需要一個標點符號。");
+    }
+
+    const group: PunctuationGroup = {
+      id: `punct-${randomUUID().slice(0, 8)}`,
+      label: label?.trim() || undefined,
+      marks: dedupedMarks
+    };
+    config.punctuationGroups ??= [];
+    config.punctuationGroups.push(group);
+    await this.save(config);
+    return group;
+  }
+
+  async updatePunctuationGroup(id: string, marks: string[], label?: string): Promise<PunctuationGroup> {
+    const config = await this.loadForWrite();
+    const group = (config.punctuationGroups ?? []).find((candidate) => candidate.id === id);
+    if (!group) {
+      throw new Error(`找不到標點符號分組：${id}`);
+    }
+    const dedupedMarks = dedupeMarks(marks);
+    if (dedupedMarks.length === 0) {
+      throw new Error("分組至少需要一個標點符號。");
+    }
+
+    group.marks = dedupedMarks;
+    group.label = label?.trim() || undefined;
+    await this.save(config);
+    return group;
+  }
+
+  async deletePunctuationGroup(id: string): Promise<void> {
+    const config = await this.loadForWrite();
+    config.punctuationGroups = (config.punctuationGroups ?? []).filter((candidate) => candidate.id !== id);
     await this.save(config);
   }
 
