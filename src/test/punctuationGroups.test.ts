@@ -60,3 +60,23 @@ test("punctuationStillNeeded 同一分組内不同字元各自是否需要推薦
   const result = punctuationStillNeeded("彼は、言った。", "他,說了", true, groups);
   assert.deepEqual(result, ["。"]);
 });
+
+test("punctuationStillNeeded 已用掉的出現位置會讓錨點往後移，不再一直卡在最前面", () => {
+  // 原文「、」出現在第 1、5、9 個字元，「。」出現在第 3、7 個字元；
+  // 依碼位排序本來「、」會排第一，但譯文已經填過一次「、」，它的錨點
+  // 會跳到第二次出現（位置 5），比「。」還沒用到的第一次出現（位置 3）還後面。
+  const result = punctuationStillNeeded("一、二。三、四。五、", "、", true, []);
+  assert.deepEqual(result, ["。", "、"]);
+});
+
+test("punctuationStillNeeded 兩個都還沒用到時維持依出現位置排序", () => {
+  const result = punctuationStillNeeded("一、二。三、四。五、", "", true, []);
+  assert.deepEqual(result, ["、", "。"]);
+});
+
+test("punctuationStillNeeded 單一字元自己的使用次數超過自己在原文的出現次數時，錨點會夾在最後一次出現，不會超出範圍", () => {
+  const groups = [group("g1", ["、", "，"])];
+  // 分組總數（1 + 2 = 3）還沒補齊，但「、」自己只出現一次，譯文卻打了兩次「、」。
+  const result = punctuationStillNeeded("一、二，三，四。", "、、", true, groups);
+  assert.deepEqual(result, ["、", "，", "。"]);
+});

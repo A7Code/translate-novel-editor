@@ -27,12 +27,22 @@ export function extractUniquePunctuation(lineText: string): string[] {
   return Array.from(new Set(matches)).sort((a, b) => a.codePointAt(0)! - b.codePointAt(0)!);
 }
 
+// 依字元位置列出一行文字裡全部的標點符號（含重複），供排序時當錨點使用。
+function punctuationOccurrences(lineText: string): { mark: string; start: number }[] {
+  return Array.from(lineText.matchAll(/\p{P}/gu), (match) => ({ mark: match[0], start: match.index }));
+}
+
 // countCheckEnabled 開啟時依出現次數過濾：原文這個標點出現幾次，譯文這一行已經
 // 填入的次數達到同樣次數後，就不再推薦這個標點。關閉則回到只看「有沒有出現過」。
 //
 // groups 是使用者在設定裡自訂的「視為同一標點」分組（例如日文的「、」、中文的「，」、
 // 英文的 "," 設成同一組）：原文次數跟譯文次數都改用分組加總計算，同一組內不同字元的
 // 譯文輸入也算數，但每個標點是否「還需要推薦」仍然各自判斷，不會互相排擠彼此的推薦。
+//
+// 篩選後的結果依「下一個還沒對應到的出現位置」排序：同一個標點符號在原文裡出現多次時，
+// 用這個標點自己已經在譯文打過的次數當索引，取它在原文裡「這個次序」的出現位置當錨點，
+// 錨點愈前面排愈前面。這樣已經選過、用掉的那一次不會讓它一直卡在推薦清單最前面，
+// 後面還沒對應到的出現位置才會被排到前面。
 export function punctuationStillNeeded(
   originalLineText: string,
   translationLineText: string,
@@ -51,7 +61,7 @@ export function punctuationStillNeeded(
     originalCounts.set(key, (originalCounts.get(key) ?? 0) + 1);
   }
 
-  return marks.filter((mark) => {
+  const stillNeeded = marks.filter((mark) => {
     const group = findPunctuationGroup(mark, groups);
     const key = group ? `group:${group.id}` : mark;
     const translationCount = group
@@ -59,4 +69,15 @@ export function punctuationStillNeeded(
       : countOccurrences(translationLineText, mark);
     return translationCount < (originalCounts.get(key) ?? 0);
   });
+
+  const occurrences = punctuationOccurrences(originalLineText);
+  return stillNeeded
+    .map((mark) => {
+      const ownOccurrences = occurrences.filter((occurrence) => occurrence.mark === mark);
+      const ownUsedCount = countOccurrences(translationLineText, mark);
+      const anchorIndex = Math.min(ownUsedCount, ownOccurrences.length - 1);
+      return { mark, anchor: ownOccurrences[anchorIndex].start };
+    })
+    .sort((a, b) => a.anchor - b.anchor)
+    .map((ranked) => ranked.mark);
 }
