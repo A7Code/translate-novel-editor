@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { commentFilePath } from "../comments/commentStore";
+import { commentFilePathFromOriginalPath } from "../comments/commentStore";
 import { isCommentThreadList } from "../comments/commentMerge";
 import { NovelCommentController } from "../comments/novelCommentController";
 import { BACKUP_DIR, ProjectStore } from "../core/projectStore";
@@ -169,7 +169,7 @@ export async function upgradeEpubChapters(
     const sources: Array<[string, string]> = [
       [chapter.originalPath, "original.txt"],
       [chapter.translationPath, "translation.txt"],
-      [commentFilePath(work.id, chapter.id), "comments.json"]
+      [commentFilePathFromOriginalPath(chapter.originalPath), "comments.json"]
     ];
     for (const [source, name] of sources) {
       const bytes = await store.files.readBytes(source);
@@ -187,7 +187,7 @@ export async function upgradeEpubChapters(
       continue;
     }
     if (plan.status === "changed") {
-      const commentPath = commentFilePath(work.id, chapter.id);
+      const commentPath = commentFilePathFromOriginalPath(chapter.originalPath);
       const comments = await store.files.readJson(commentPath, isCommentThreadList);
       if (comments.kind === "unreadable") {
         throw new Error(`註解檔無法讀取，已停止升級「${chapter.title}」：${comments.error.message}`);

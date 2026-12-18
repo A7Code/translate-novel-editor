@@ -98,7 +98,7 @@ Phase 1.5「詞彙標示與懸停」只作用在**原文**那一側（跟 `Gloss
 `NovelCommentController`（`src/comments/novelCommentController.ts`）包裝 `vscode.comments.createCommentController`，實作翻譯筆記（Phase 4）：
 
 - `commentingRangeProvider` 用 `ProjectStore.findChapterForDocumentUri` 判斷文件是否屬於某個章節，只有章節的原文/譯文檔案才會出現留言「+」affordance
-- 每個文件第一次被開啟（`onDidOpenTextDocument`）時，從 `CommentStore`（`src/comments/commentStore.ts`，讀寫 `.novel-translate/comments/<workId>/<chapterId>.json`）載入屬於它那一側（`relativePath` 比對 `originalPath`/`translationPath`）的討論串資料，用 `controller.createCommentThread` 還原成真正的 `vscode.CommentThread`；文件關閉（`onDidCloseTextDocument`）時把對應的 thread 物件 dispose 掉，避免殘留
+- 每個文件第一次被開啟（`onDidOpenTextDocument`）時，從 `CommentStore`（`src/comments/commentStore.ts`，依章節的 `originalPath` 推算出留言檔路徑 `works/<folderName>/comments/<章節檔名>.json`，見 `commentFilePathFromOriginalPath`）載入屬於它那一側（`relativePath` 比對 `originalPath`/`translationPath`）的討論串資料，用 `controller.createCommentThread` 還原成真正的 `vscode.CommentThread`；文件關閉（`onDidCloseTextDocument`）時把對應的 thread 物件 dispose 掉，避免殘留
 - 用兩個 `Map` 追蹤執行期狀態：`threadMeta`（`CommentThread → {id, workId, chapterId, relativePath}`，因為 `vscode.Comment`/`CommentThread` 本身不會記住我們自訂的 id）與 `chapterThreads`（`"workId/chapterId" → Set<CommentThread>`，持久化時用來蒐集同一章節所有存活的討論串）
 - 新增留言（`novelTranslate.submitComment`，對應 `comments/commentThread/context` 的 inline 按鈕）：若 `reply.thread` 還沒在 `threadMeta` 裡（代表是使用者點「+」新建立的討論串），先反查所屬作品／章節並註冊；每次送出都會讀回檔案並以討論串 id 合併（`persistChapter`），未開啟那一側的討論串會保留
 - 「待確認／已解決」直接對應 `vscode.CommentThreadState.Unresolved`/`Resolved`（`novelTranslate.toggleCommentResolved`）；「刪除討論串」（`novelTranslate.deleteCommentThread`）會把 thread 從追蹤 Map 移除、`dispose()`，再重新寫回持久化檔案

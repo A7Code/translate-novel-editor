@@ -219,7 +219,7 @@ export function activate(context: vscode.ExtensionContext) {
     ),
 
     vscode.commands.registerCommand("novelTranslate.editWork", (item?: WorkTreeItem | GlossaryWorkTreeItem) =>
-      editWork(projectStore, workTreeProvider, glossaryTreeProvider, item?.work.id)
+      editWork(projectStore, workTreeProvider, glossaryTreeProvider, compareView, item?.work.id)
     ),
 
     vscode.commands.registerCommand("novelTranslate.addChapter", (item?: WorkTreeItem) =>
@@ -231,7 +231,7 @@ export function activate(context: vscode.ExtensionContext) {
     ),
 
     vscode.commands.registerCommand("novelTranslate.renameChapter", (item: ChapterTreeItem) =>
-      renameChapter(projectStore, workTreeProvider, item)
+      renameChapter(projectStore, workTreeProvider, compareView, item)
     ),
 
     vscode.commands.registerCommand("novelTranslate.deleteChapter", (item: ChapterTreeItem) =>
@@ -307,7 +307,7 @@ export function activate(context: vscode.ExtensionContext) {
     ),
 
     vscode.commands.registerCommand("novelTranslate.openGlossaryManager", (item?: GlossaryWorkTreeItem) =>
-      GlossaryManagerPanel.createOrShow(projectStore, workTreeProvider, glossaryTreeProvider, item?.work.id)
+      GlossaryManagerPanel.createOrShow(projectStore, workTreeProvider, glossaryTreeProvider, compareView, item?.work.id)
     ),
 
     vscode.commands.registerCommand("novelTranslate.toggleAutocompleteMode", () => toggleAutocompleteMode()),

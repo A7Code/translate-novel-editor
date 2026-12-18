@@ -9,6 +9,7 @@ import {
 import { addGlossaryEntry, deleteGlossaryEntry, editGlossaryEntry } from "./glossaryCommands";
 import { createWork, editWork } from "../work/workCommands";
 import { WorkTreeProvider } from "../work/workTreeProvider";
+import { CompareView } from "../compareView/compareView";
 import { searchGlossary } from "./glossarySearch";
 import { safeRun } from "../core/safeRun";
 
@@ -34,6 +35,7 @@ export class GlossaryManagerPanel {
     store: ProjectStore | undefined,
     workTreeProvider: WorkTreeProvider,
     treeProvider: GlossaryTreeProvider,
+    compareView: CompareView,
     initialWorkId?: string
   ): void {
     if (!store) {
@@ -56,7 +58,14 @@ export class GlossaryManagerPanel {
       { enableScripts: true, retainContextWhenHidden: true }
     );
 
-    GlossaryManagerPanel.current = new GlossaryManagerPanel(panel, store, workTreeProvider, treeProvider, initialWorkId);
+    GlossaryManagerPanel.current = new GlossaryManagerPanel(
+      panel,
+      store,
+      workTreeProvider,
+      treeProvider,
+      compareView,
+      initialWorkId
+    );
   }
 
   private readonly disposables: vscode.Disposable[] = [];
@@ -69,6 +78,7 @@ export class GlossaryManagerPanel {
     private readonly store: ProjectStore,
     private readonly workTreeProvider: WorkTreeProvider,
     private readonly treeProvider: GlossaryTreeProvider,
+    private readonly compareView: CompareView,
     initialWorkId?: string
   ) {
     this.selectedWorkId = initialWorkId;
@@ -156,7 +166,7 @@ export class GlossaryManagerPanel {
           vscode.window.showErrorMessage("請先選擇作品。");
           return;
         }
-        await editWork(this.store, this.workTreeProvider, this.treeProvider, this.selectedWorkId);
+        await editWork(this.store, this.workTreeProvider, this.treeProvider, this.compareView, this.selectedWorkId);
         await this.postInit();
         return;
       }

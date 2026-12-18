@@ -1,12 +1,11 @@
 import * as vscode from "vscode";
 import { ProjectStore } from "../core/projectStore";
 import { safeRun } from "../core/safeRun";
-import { ChapterConfig } from "../core/types";
+import { ChapterConfig, ProjectConfig } from "../core/types";
 import { ChapterProgress, computeChapterProgress, summarizeWorkProgress, WorkProgress } from "./progress";
 
 const DEBOUNCE_MS = 300;
 const READ_CONCURRENCY = 8;
-const CHAPTER_ROOTS = ["originals", "translations"];
 
 export interface WorkProgressSnapshot {
   chapters: Record<string, ChapterProgress>;
@@ -40,7 +39,10 @@ export class ProgressService implements vscode.Disposable {
   private readonly running = new Map<string, Promise<WorkProgressSnapshot | undefined>>();
   private readonly rerun = new Set<string>();
   private readonly pending = new Set<string>();
-  private readonly rootPrefixes: string[];
+  // workId↔資料夾路徑前綴的對照表，供 workIdFromUri 用路徑前綴比對反查 workId（見下方說明）。
+  // 這個判斷在每次按鍵時都會執行，所以用事先算好的前綴比對，不在熱路徑上查詢專案資料；
+  // 改標題等會換資料夾名稱的操作存檔後，透過 store.onDidChange 重建，確保跟得上最新結構。
+  private folderPrefixes: Array<{ prefix: string; workId: string }> = [];
   private readonly subscriptions: vscode.Disposable[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -48,10 +50,10 @@ export class ProgressService implements vscode.Disposable {
     private readonly store: ProjectStore,
     workspaceFolder: vscode.WorkspaceFolder
   ) {
-    this.rootPrefixes = CHAPTER_ROOTS.map((root) => `${store.resolveUri(root).toString()}/`);
+    void this.store.load().then((config) => this.rebuildFolderPrefixes(config));
 
     const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(workspaceFolder, "{originals,translations}/**/*.txt")
+      new vscode.RelativePattern(workspaceFolder, "works/*/{originals,translations}/*.txt")
     );
     const onFileEvent = (uri: vscode.Uri) => this.scheduleForUri(uri);
     this.subscriptions.push(
@@ -61,8 +63,19 @@ export class ProgressService implements vscode.Disposable {
       watcher.onDidDelete(onFileEvent),
       vscode.workspace.onDidChangeTextDocument((event) => this.scheduleForUri(event.document.uri)),
       // 文件關閉後改回讀磁碟內容，未存檔的輸入不應繼續算進進度。
-      vscode.workspace.onDidCloseTextDocument((document) => this.scheduleForUri(document.uri))
+      vscode.workspace.onDidCloseTextDocument((document) => this.scheduleForUri(document.uri)),
+      // 新增／刪除／重新命名作品或章節都會存檔，藉機重建資料夾前綴表，涵蓋改標題換資料夾名稱的情況。
+      this.store.onDidChange(() => {
+        void this.store.load().then((config) => this.rebuildFolderPrefixes(config));
+      })
     );
+  }
+
+  private rebuildFolderPrefixes(config: ProjectConfig): void {
+    this.folderPrefixes = config.works.map((work) => ({
+      prefix: `${this.store.resolveUri(`works/${work.folderName}`).toString()}/`,
+      workId: work.id
+    }));
   }
 
   dispose(): void {
@@ -116,15 +129,10 @@ export class ProgressService implements vscode.Disposable {
     }, DEBOUNCE_MS);
   }
 
-  // 這個判斷在每次按鍵時都會執行，所以只比對路徑前綴，不查詢專案資料。
+  // 這個判斷在每次按鍵時都會執行，所以只比對事先算好的資料夾前綴，不查詢專案資料。
   private workIdFromUri(uri: vscode.Uri): string | undefined {
     const target = uri.toString();
-    const prefix = this.rootPrefixes.find((candidate) => target.startsWith(candidate));
-    if (!prefix) {
-      return undefined;
-    }
-    const segment = target.slice(prefix.length).split("/")[0];
-    return segment ? decodeURIComponent(segment) : undefined;
+    return this.folderPrefixes.find((candidate) => target.startsWith(candidate.prefix))?.workId;
   }
 
   private async computeWork(workId: string): Promise<WorkProgressSnapshot | undefined> {

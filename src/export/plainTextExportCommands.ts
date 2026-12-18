@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { sanitizeFileName } from "../core/fileNaming";
 import { ProjectStore } from "../core/projectStore";
 import { WorkTreeItem } from "../work/workTreeProvider";
 import { buildPlainTextExport, ChapterTextExportInput, PlainTextExportMode } from "./plainTextExport";
@@ -99,8 +100,4 @@ async function pickWorkId(store: ProjectStore): Promise<string | undefined> {
     { placeHolder: "選擇要匯出的作品" }
   );
   return picked?.work.id;
-}
-
-function sanitizeFileName(name: string): string {
-  return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "novel";
 }

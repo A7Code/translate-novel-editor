@@ -13,6 +13,7 @@ import {
 import { getInitialPinyin } from "./pinyinUtil";
 import { JsonFileStore } from "./jsonFileStore";
 import { createWorkspaceFileOps } from "./workspaceFileOps";
+import { sanitizeFileName, uniqueSlug } from "./fileNaming";
 
 const PROJECT_CONFIG_RELATIVE_PATH = ".novel-translate/project.json";
 export const BACKUP_DIR = ".novel-translate/backups";
@@ -20,10 +21,18 @@ const PROJECT_BACKUP_PREFIX = "project";
 const PROJECT_BACKUP_KEEP = 10;
 // 刪除章節／作品（1.10）不會立即永久刪除，先把相關檔案搬到這裡，使用者需要的話可以手動救回。
 const TRASH_DIR = ".novel-translate/trash";
-// 留言檔的路徑跟 commentStore.ts 的 commentFilePath() 算法必須一致；這裡不直接 import 那個函式，
-// 避免 core/ 反過來依賴 comments/（comments/ 已經依賴 ProjectStore，import 回去會形成循環依賴）。
-function commentFilePathFor(workId: string, chapterId: string): string {
-  return `.novel-translate/comments/${workId}/${chapterId}.json`;
+const WORKS_DIR = "works";
+
+// 留言檔路徑從章節的 originalPath 推算（originals/ 換成 comments/、.txt 換成 .json），
+// 跟 comments/commentStore.ts 的 commentFilePathFromOriginalPath() 算法必須一致；這裡不直接
+// import 那個函式，避免 core/ 反過來依賴 comments/（comments/ 已經依賴 ProjectStore，import 回去
+// 會形成循環依賴）。
+function commentFilePathFor(originalPath: string): string {
+  return originalPath.replace("/originals/", "/comments/").replace(/\.txt$/, ".json");
+}
+
+function chapterSlugFromPath(originalPath: string): string {
+  return posixPath.basename(originalPath, ".txt");
 }
 
 function isProjectConfig(value: unknown): value is ProjectConfig {
@@ -58,6 +67,11 @@ export class ProjectStore {
   readonly files: JsonFileStore;
   /** project.json 第一次被判定為無法讀取時呼叫，用來提示使用者還原。 */
   onLoadFailure: ((error: Error) => void) | undefined;
+
+  private readonly _onDidChange = new vscode.EventEmitter<void>();
+  /** project.json 被寫入（新增／刪除／重新命名作品或章節等）後觸發。不帶資料，
+   *  需要最新內容的訂閱者請自行呼叫 load()；翻譯進度服務用它重建 workId↔資料夾名稱的對照表。 */
+  readonly onDidChange = this._onDidChange.event;
 
   private cache: ProjectConfig | undefined;
   private loading: Promise<ProjectConfig> | undefined;
@@ -108,6 +122,9 @@ export class ProjectStore {
     for (const work of config.works) {
       work.glossary ??= [];
       work.disabledGlossaryCategories ??= [];
+      // 舊版 project.json（1.x 之前）沒有這個欄位；用標題現算一個預設值，資料夾實際改用
+      // 新結構要等下次改標題（會觸發重新命名）才會真的套用，不在這裡做檔案搬移。
+      work.folderName ??= sanitizeFileName(work.title, "未命名作品");
     }
     if (!isCurrent()) {
       return config;
@@ -173,9 +190,12 @@ export class ProjectStore {
     targetLanguage?: string;
   }): Promise<WorkConfig> {
     const config = await this.loadForWrite();
+    const existingFolders = new Set(config.works.map((candidate) => candidate.folderName));
+    const folderName = uniqueSlug(sanitizeFileName(input.title, "未命名作品"), existingFolders);
     const work: WorkConfig = {
       id: `work-${randomUUID().slice(0, 8)}`,
       title: input.title,
+      folderName,
       author: input.author,
       sourceLanguage: input.sourceLanguage,
       targetLanguage: input.targetLanguage,
@@ -187,12 +207,42 @@ export class ProjectStore {
     return work;
   }
 
+  // 改標題時，如果換算出來的資料夾名稱跟著變，會把整個 works/<舊名稱> 資料夾改名成
+  // works/<新名稱>（原文／譯文／留言／EPUB 內容都在底下，一次搬移到位），並同步更新每個
+  // 章節記錄的路徑欄位，以及留言檔內部記錄的 relativePath（否則下次開啟文件會比對不到留言）。
   async updateWork(
     workId: string,
     input: { title: string; author?: string; sourceLanguage?: string; targetLanguage?: string }
   ): Promise<WorkConfig> {
     const config = await this.loadForWrite();
     const work = this.findWork(config, workId);
+
+    const existingFolders = new Set(
+      config.works.filter((candidate) => candidate.id !== workId).map((candidate) => candidate.folderName)
+    );
+    const newFolderName = uniqueSlug(sanitizeFileName(input.title, "未命名作品"), existingFolders);
+    if (newFolderName !== work.folderName) {
+      const oldPrefix = `${WORKS_DIR}/${work.folderName}/`;
+      const newPrefix = `${WORKS_DIR}/${newFolderName}/`;
+      await this.renameIfExists(`${WORKS_DIR}/${work.folderName}`, `${WORKS_DIR}/${newFolderName}`);
+
+      const replacements: Array<[string, string]> = [];
+      for (const chapter of work.chapters) {
+        const newOriginalPath = chapter.originalPath.replace(oldPrefix, newPrefix);
+        const newTranslationPath = chapter.translationPath.replace(oldPrefix, newPrefix);
+        replacements.push([chapter.originalPath, newOriginalPath], [chapter.translationPath, newTranslationPath]);
+        chapter.originalPath = newOriginalPath;
+        chapter.translationPath = newTranslationPath;
+      }
+      if (work.epubSource) {
+        work.epubSource.packageDir = work.epubSource.packageDir.replace(oldPrefix, newPrefix);
+      }
+      for (const chapter of work.chapters) {
+        await this.rewriteCommentRelativePaths(commentFilePathFor(chapter.originalPath), replacements);
+      }
+      work.folderName = newFolderName;
+    }
+
     work.title = input.title;
     work.author = input.author;
     work.sourceLanguage = input.sourceLanguage;
@@ -211,12 +261,14 @@ export class ProjectStore {
     const config = await this.loadForWrite();
     const work = this.findWork(config, workId);
 
-    // 用隨機 id（而不是依目前章節數推算的序號）產生，刪除章節後再新增不會撞到被移到
-    // trash 底下、但 id 仍被註解等資料引用的舊章節（1.10）。顯示順序不受影響，
-    // 因為章節編號是依 work.chapters 陣列順序顯示，跟 id 本身的格式無關。
+    // id 用隨機產生（而不是依目前章節數推算的序號），刪除章節後再新增不會撞到被移到
+    // trash 底下、但 id 仍被註解等資料引用的舊章節（1.10）。只當內部穩定識別碼用，
+    // 跟檔名無關；檔名改用標題 sanitize 後的結果，同作品內重複時加上流水號。
     const chapterId = `ch-${randomUUID().slice(0, 8)}`;
-    const originalPath = `originals/${work.id}/${chapterId}.txt`;
-    const translationPath = `translations/${work.id}/${chapterId}.txt`;
+    const siblingSlugs = new Set(work.chapters.map((chapter) => chapterSlugFromPath(chapter.originalPath)));
+    const slug = uniqueSlug(sanitizeFileName(title, "未命名章節"), siblingSlugs);
+    const originalPath = `${WORKS_DIR}/${work.folderName}/originals/${slug}.txt`;
+    const translationPath = `${WORKS_DIR}/${work.folderName}/translations/${slug}.txt`;
 
     await this.writeTextFile(originalPath, originalContent);
     await this.writeTextFile(translationPath, "");
@@ -234,7 +286,9 @@ export class ProjectStore {
     return chapter;
   }
 
-  // 只改顯示用標題；章節 id 與檔案路徑維持不變，註解和已開啟的比對分頁才不會失去對應。
+  // 改標題時，如果換算出來的檔名跟著變，會把原文／譯文檔案（及留言檔，如果有）一併重新命名，
+  // 並把留言檔內部記錄的 relativePath 也同步換成新路徑，否則下次開啟文件會比對不到留言。
+  // 呼叫端（workCommands.ts 的 renameChapterWithFileSync）負責在呼叫前後關閉／重開已開啟的分頁。
   async renameChapter(workId: string, chapterId: string, title: string): Promise<ChapterConfig> {
     const config = await this.loadForWrite();
     const work = this.findWork(config, workId);
@@ -242,6 +296,32 @@ export class ProjectStore {
     if (!chapter) {
       throw new Error(`找不到章節：${chapterId}`);
     }
+
+    const siblingSlugs = new Set(
+      work.chapters
+        .filter((candidate) => candidate.id !== chapterId)
+        .map((candidate) => chapterSlugFromPath(candidate.originalPath))
+    );
+    const newSlug = uniqueSlug(sanitizeFileName(title, "未命名章節"), siblingSlugs);
+    if (newSlug !== chapterSlugFromPath(chapter.originalPath)) {
+      const newOriginalPath = `${WORKS_DIR}/${work.folderName}/originals/${newSlug}.txt`;
+      const newTranslationPath = `${WORKS_DIR}/${work.folderName}/translations/${newSlug}.txt`;
+      const oldCommentPath = commentFilePathFor(chapter.originalPath);
+      const newCommentPath = commentFilePathFor(newOriginalPath);
+      const replacements: Array<[string, string]> = [
+        [chapter.originalPath, newOriginalPath],
+        [chapter.translationPath, newTranslationPath]
+      ];
+
+      await this.renameIfExists(chapter.originalPath, newOriginalPath);
+      await this.renameIfExists(chapter.translationPath, newTranslationPath);
+      await this.renameIfExists(oldCommentPath, newCommentPath);
+
+      chapter.originalPath = newOriginalPath;
+      chapter.translationPath = newTranslationPath;
+      await this.rewriteCommentRelativePaths(newCommentPath, replacements);
+    }
+
     chapter.title = title;
     await this.save(config);
     return chapter;
@@ -306,13 +386,14 @@ export class ProjectStore {
     await this.moveToTrash(chapterId, [
       chapter.originalPath,
       chapter.translationPath,
-      commentFilePathFor(workId, chapterId)
+      commentFilePathFor(chapter.originalPath)
     ]);
     work.chapters.splice(index, 1);
     await this.save(config);
   }
 
-  // 刪除作品：連同底下所有章節的原文、譯文、翻譯筆記，以及 EPUB 來源（如果有）一併搬到 trash。
+  // 刪除作品：現在一部作品的所有內容（原文、譯文、留言、EPUB 來源）都在同一個
+  // works/<folderName> 資料夾底下，整包搬到 trash 即可。
   async deleteWork(workId: string): Promise<void> {
     const config = await this.loadForWrite();
     const index = config.works.findIndex((candidate) => candidate.id === workId);
@@ -321,11 +402,7 @@ export class ProjectStore {
     }
     const work = config.works[index];
 
-    const relativePaths = [`originals/${work.id}`, `translations/${work.id}`, `.novel-translate/comments/${work.id}`];
-    if (work.epubSource) {
-      relativePaths.push(work.epubSource.packageDir);
-    }
-    await this.moveToTrash(work.id, relativePaths);
+    await this.moveToTrash(work.id, [`${WORKS_DIR}/${work.folderName}`]);
     config.works.splice(index, 1);
     await this.save(config);
   }
@@ -346,6 +423,59 @@ export class ProjectStore {
       await vscode.workspace.fs.createDirectory(this.resolveUri(posixPath.dirname(targetRelativePath)));
       await vscode.workspace.fs.rename(sourceUri, this.resolveUri(targetRelativePath), { overwrite: false });
     }
+  }
+
+  // 改標題造成檔案／資料夾需要重新命名時共用：來源不存在（例如章節還沒有留言檔）就略過，不報錯。
+  private async renameIfExists(oldPath: string, newPath: string): Promise<void> {
+    const sourceUri = this.resolveUri(oldPath);
+    try {
+      await vscode.workspace.fs.stat(sourceUri);
+    } catch {
+      return;
+    }
+    await vscode.workspace.fs.createDirectory(this.resolveUri(posixPath.dirname(newPath)));
+    await vscode.workspace.fs.rename(sourceUri, this.resolveUri(newPath), { overwrite: false });
+  }
+
+  // 留言檔搬到新路徑後，裡面每筆討論串記錄的 relativePath 還是指著舊的原文／譯文路徑，
+  // 需要照 replacements（[舊路徑, 新路徑] 清單）換成新路徑，否則下次開啟文件時
+  // novelCommentController 會因為比對不到 relativePath 而顯示不出這些討論串。
+  // 直接讀寫 bytes、不透過 files.readJson()：留言檔的型別驗證邏輯在 comments/commentMerge.ts，
+  // core/ 不應該反過來依賴 comments/（理由同 commentFilePathFor 上面的說明）。
+  private async rewriteCommentRelativePaths(
+    commentPath: string,
+    replacements: ReadonlyArray<readonly [string, string]>
+  ): Promise<void> {
+    const bytes = await this.files.readBytes(commentPath);
+    if (!bytes) {
+      return;
+    }
+    let data: unknown;
+    try {
+      data = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(data)) {
+      return;
+    }
+    const threads = data as { relativePath: string }[];
+    for (const thread of threads) {
+      const match = replacements.find(([oldPath]) => thread.relativePath === oldPath);
+      if (match) {
+        thread.relativePath = match[1];
+      }
+    }
+    await this.files.writeBytes(commentPath, Buffer.from(JSON.stringify(threads), "utf8"));
+  }
+
+  /** 依 workId/chapterId 查一個章節；留言等功能只有這兩個 id，需要靠它找出目前的 originalPath
+   *  才能推算留言檔路徑（見 commentFilePathFor）。 */
+  async getChapter(workId: string, chapterId: string): Promise<ChapterConfig | undefined> {
+    const config = await this.load();
+    return config.works.find((candidate) => candidate.id === workId)?.chapters.find(
+      (candidate) => candidate.id === chapterId
+    );
   }
 
   async addGlossaryEntry(
@@ -512,7 +642,7 @@ export class ProjectStore {
   async setEpubSource(workId: string, opfPath: string): Promise<EpubSourceInfo> {
     const config = await this.loadForWrite();
     const work = this.findWork(config, workId);
-    const epubSource: EpubSourceInfo = { packageDir: `.novel-translate/epub/${work.id}/package`, opfPath };
+    const epubSource: EpubSourceInfo = { packageDir: `${WORKS_DIR}/${work.folderName}/epub/package`, opfPath };
     work.epubSource = epubSource;
     await this.save(config);
     return epubSource;
@@ -578,5 +708,6 @@ export class ProjectStore {
   private async save(config: ProjectConfig): Promise<void> {
     this.cache = config;
     await this.files.writeJson(PROJECT_CONFIG_RELATIVE_PATH, config);
+    this._onDidChange.fire();
   }
 }

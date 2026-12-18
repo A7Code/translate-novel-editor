@@ -11,7 +11,7 @@ import { GlossaryTreeProvider } from "../glossary/glossaryTreeProvider";
 import { jumpToNextUntranslated } from "../translation/jumpCommands";
 import { findFirstIncompleteChapter } from "../translation/progress";
 import { ProgressService, WorkProgressSnapshot } from "../translation/progressService";
-import { addChapter, createWork, importChapterFile } from "./workCommands";
+import { addChapter, createWork, importChapterFile, renameChapterWithFileSync, renameWorkWithFileSync } from "./workCommands";
 import { WorkTreeItem, WorkTreeProvider } from "./workTreeProvider";
 
 type WebviewMessage =
@@ -181,7 +181,7 @@ export class WorkManagerPanel {
           vscode.window.showErrorMessage("請輸入作品名稱。");
           return;
         }
-        await store.updateWork(work.id, {
+        await renameWorkWithFileSync(store, compareView, work.id, {
           title,
           author: message.author.trim() || undefined,
           sourceLanguage: message.sourceLanguage.trim() || undefined,
@@ -197,7 +197,7 @@ export class WorkManagerPanel {
           vscode.window.showErrorMessage("請輸入章節標題。");
           return;
         }
-        await store.renameChapter(work.id, message.chapterId, title);
+        await renameChapterWithFileSync(store, compareView, work.id, message.chapterId, title);
         workTreeProvider.refresh();
         return;
       }
@@ -223,7 +223,7 @@ export class WorkManagerPanel {
         await exportEpub(store, new WorkTreeItem(work, false));
         return;
       case "openGlossary":
-        GlossaryManagerPanel.createOrShow(store, workTreeProvider, glossaryTreeProvider, work.id);
+        GlossaryManagerPanel.createOrShow(store, workTreeProvider, glossaryTreeProvider, compareView, work.id);
         return;
       case "continueTranslation": {
         const snapshot = await this.deps.progress?.ensureWork(work.id);

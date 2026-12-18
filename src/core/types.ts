@@ -40,6 +40,9 @@ export interface GlossaryEntry {
 export interface WorkConfig {
   id: string;
   title: string;
+  /** 作品資料夾在 works/ 底下的實際名稱（依標題 sanitize + 去重後產生）。改標題時會跟著重新命名，
+   *  所以不一定等於目前 title 即時算出來的結果，需要這個欄位記住目前真正使用的名稱。 */
+  folderName: string;
   author?: string;
   sourceLanguage?: string;
   targetLanguage?: string;

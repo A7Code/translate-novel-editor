@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { getDefaultLanguages } from "../core/defaultLanguages";
+import { sanitizeFileName } from "../core/fileNaming";
 import { ProjectStore } from "../core/projectStore";
 import { WorkTreeItem, WorkTreeProvider } from "../work/workTreeProvider";
 import {
@@ -185,8 +186,4 @@ async function pickEpubWorkId(store: ProjectStore): Promise<string | undefined> 
     { placeHolder: "選擇要匯出的作品" }
   );
   return picked?.work.id;
-}
-
-function sanitizeFileName(name: string): string {
-  return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "novel";
 }

@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import { getDefaultLanguages } from "../core/defaultLanguages";
 import { ProjectStore } from "../core/projectStore";
-import { WorkConfig } from "../core/types";
+import { ChapterConfig, WorkConfig } from "../core/types";
 import { CompareView } from "../compareView/compareView";
 import { ChapterTreeItem, WorkTreeItem, WorkTreeProvider } from "./workTreeProvider";
 import { GlossaryTreeProvider } from "../glossary/glossaryTreeProvider";
@@ -55,10 +55,89 @@ export async function createWork(
   return work;
 }
 
+// 改作品標題時，如果換算出來的資料夾名稱跟著變，store.updateWork() 會把整個作品資料夾
+// 重新命名；這裡先關掉這個作品所有章節目前開著的分頁，改完後如果原本有比對畫面開著，
+// 再用新路徑重新打開，避免分頁停留在已經被搬移的舊檔案上。work 管理面板（workManagerPanel.ts）
+// 的「儲存作品資料」也共用這個函式，確保兩個入口行為一致。
+export async function renameWorkWithFileSync(
+  store: ProjectStore,
+  compareView: CompareView,
+  workId: string,
+  input: { title: string; author?: string; sourceLanguage?: string; targetLanguage?: string }
+): Promise<WorkConfig> {
+  const config = await store.load();
+  const work = config.works.find((candidate) => candidate.id === workId);
+  if (!work) {
+    throw new Error(`找不到作品：${workId}`);
+  }
+
+  const currentPair = compareView.currentPair;
+  const reopenChapterId = currentPair
+    ? work.chapters.find(
+        (chapter) =>
+          store.resolveUri(chapter.originalPath).toString() === currentPair.originalUri.toString() &&
+          store.resolveUri(chapter.translationPath).toString() === currentPair.translationUri.toString()
+      )?.id
+    : undefined;
+
+  await closeOpenEditorsFor(
+    work.chapters.flatMap((chapter) => [
+      store.resolveUri(chapter.originalPath),
+      store.resolveUri(chapter.translationPath)
+    ])
+  );
+
+  const updated = await store.updateWork(workId, input);
+
+  const reopenChapter = reopenChapterId && updated.chapters.find((candidate) => candidate.id === reopenChapterId);
+  if (reopenChapter) {
+    await openCompareView(store, compareView, reopenChapter);
+  }
+
+  return updated;
+}
+
+// 改章節標題時，如果換算出來的檔名跟著變，store.renameChapter() 會把原文／譯文（及留言檔）
+// 一併重新命名；這裡先關掉這個章節目前開著的分頁，改完後如果原本是開著的就用新路徑重新打開。
+// work 管理面板的「重新命名章節」也共用這個函式。
+export async function renameChapterWithFileSync(
+  store: ProjectStore,
+  compareView: CompareView,
+  workId: string,
+  chapterId: string,
+  title: string
+): Promise<ChapterConfig> {
+  const config = await store.load();
+  const chapter = config.works.find((candidate) => candidate.id === workId)?.chapters.find(
+    (candidate) => candidate.id === chapterId
+  );
+  if (!chapter) {
+    throw new Error(`找不到章節：${chapterId}`);
+  }
+
+  const currentPair = compareView.currentPair;
+  const wasOpen = Boolean(
+    currentPair &&
+      store.resolveUri(chapter.originalPath).toString() === currentPair.originalUri.toString() &&
+      store.resolveUri(chapter.translationPath).toString() === currentPair.translationUri.toString()
+  );
+
+  await closeOpenEditorsFor([store.resolveUri(chapter.originalPath), store.resolveUri(chapter.translationPath)]);
+
+  const updated = await store.renameChapter(workId, chapterId, title);
+
+  if (wasOpen) {
+    await openCompareView(store, compareView, updated);
+  }
+
+  return updated;
+}
+
 export async function editWork(
   store: ProjectStore | undefined,
   treeProvider: WorkTreeProvider,
   glossaryTreeProvider: GlossaryTreeProvider,
+  compareView: CompareView,
   workId?: string
 ): Promise<void> {
   if (!store) {
@@ -96,7 +175,7 @@ export async function editWork(
     value: work.targetLanguage
   });
 
-  await store.updateWork(resolvedWorkId, {
+  await renameWorkWithFileSync(store, compareView, resolvedWorkId, {
     title: title.trim(),
     author: author?.trim() || undefined,
     sourceLanguage: sourceLanguage?.trim() || undefined,
@@ -141,6 +220,7 @@ export async function addChapter(
 export async function renameChapter(
   store: ProjectStore | undefined,
   treeProvider: WorkTreeProvider,
+  compareView: CompareView,
   item: ChapterTreeItem
 ): Promise<void> {
   if (!store) {
@@ -157,7 +237,7 @@ export async function renameChapter(
     return;
   }
 
-  await store.renameChapter(item.workId, item.chapter.id, title.trim());
+  await renameChapterWithFileSync(store, compareView, item.workId, item.chapter.id, title.trim());
   treeProvider.refresh();
 }
 

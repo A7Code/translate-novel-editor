@@ -3,8 +3,11 @@ import { CommentThreadData } from "../core/types";
 import { ProjectStore } from "../core/projectStore";
 import { isCommentThreadList, mergeCommentThreads } from "./commentMerge";
 
-export function commentFilePath(workId: string, chapterId: string): string {
-  return `.novel-translate/comments/${workId}/${chapterId}.json`;
+// 從章節原文路徑推算留言檔路徑（originals/ → comments/、.txt → .json）。跟
+// core/projectStore.ts 內部同名邏輯（commentFilePathFor）必須保持一致；那邊特意不 import
+// 這裡，避免 core/ 反過來依賴 comments/ 形成循環依賴。
+export function commentFilePathFromOriginalPath(originalPath: string): string {
+  return originalPath.replace("/originals/", "/comments/").replace(/\.txt$/, ".json");
 }
 
 export class CommentStore {
@@ -14,7 +17,11 @@ export class CommentStore {
     if (!this.store) {
       return [];
     }
-    const path = commentFilePath(workId, chapterId);
+    const chapter = await this.store.getChapter(workId, chapterId);
+    if (!chapter) {
+      return [];
+    }
+    const path = commentFilePathFromOriginalPath(chapter.originalPath);
     const result = await this.store.files.readJson(path, isCommentThreadList);
     if (result.kind === "unreadable") {
       vscode.window.showErrorMessage(`註解檔無法讀取，已停止寫入這個檔案以保護資料：${path}`);
@@ -33,8 +40,12 @@ export class CommentStore {
     if (!this.store) {
       return;
     }
+    const chapter = await this.store.getChapter(workId, chapterId);
+    if (!chapter) {
+      return;
+    }
     await this.store.files.updateJson<CommentThreadData[]>(
-      commentFilePath(workId, chapterId),
+      commentFilePathFromOriginalPath(chapter.originalPath),
       [],
       (stored) => mergeCommentThreads(stored, live, deletedIds),
       isCommentThreadList
