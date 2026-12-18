@@ -40,9 +40,11 @@ function punctuationOccurrences(lineText: string): { mark: string; start: number
 // 譯文輸入也算數，但每個標點是否「還需要推薦」仍然各自判斷，不會互相排擠彼此的推薦。
 //
 // 篩選後的結果依「下一個還沒對應到的出現位置」排序：同一個標點符號在原文裡出現多次時，
-// 用這個標點自己已經在譯文打過的次數當索引，取它在原文裡「這個次序」的出現位置當錨點，
+// 用這個標點已經在譯文裡「用掉」的次數當索引，取它在原文裡「這個次序」的出現位置當錨點，
 // 錨點愈前面排愈前面。這樣已經選過、用掉的那一次不會讓它一直卡在推薦清單最前面，
 // 後面還沒對應到的出現位置才會被排到前面。
+// 有設分組的標點，這裡的「用掉次數」跟過濾階段一樣改用分組加總計算：同組內其他字元
+// 的譯文輸入也會佔用掉這個標點的名額，讓錨點往後移，而不是誤以為這個字元完全沒被用過。
 export function punctuationStillNeeded(
   originalLineText: string,
   translationLineText: string,
@@ -73,9 +75,12 @@ export function punctuationStillNeeded(
   const occurrences = punctuationOccurrences(originalLineText);
   return stillNeeded
     .map((mark) => {
+      const group = findPunctuationGroup(mark, groups);
       const ownOccurrences = occurrences.filter((occurrence) => occurrence.mark === mark);
-      const ownUsedCount = countOccurrences(translationLineText, mark);
-      const anchorIndex = Math.min(ownUsedCount, ownOccurrences.length - 1);
+      const usedCount = group
+        ? countPunctuationGroupOccurrences(translationLineText, group.marks)
+        : countOccurrences(translationLineText, mark);
+      const anchorIndex = Math.min(usedCount, ownOccurrences.length - 1);
       return { mark, anchor: ownOccurrences[anchorIndex].start };
     })
     .sort((a, b) => a.anchor - b.anchor)

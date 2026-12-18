@@ -80,3 +80,14 @@ test("punctuationStillNeeded 單一字元自己的使用次數超過自己在原
   const result = punctuationStillNeeded("一、二，三，四。", "、、", true, groups);
   assert.deepEqual(result, ["、", "，", "。"]);
 });
+
+test("punctuationStillNeeded 排序錨點也套用分組：同組內其他字元用掉的名額會讓錨點往後移", () => {
+  const groups = [group("g1", ["，", "、"])];
+  // 原文「，」出現在位置 1、5，「。」沒有分組，出現在位置 3、7。
+  // 譯文只打過一次「、」（分組內的另一個字元，「，」自己出現次數仍是 0）。
+  // 若錨點沒套用分組，「，」會誤以為自己完全沒被用過，錨點停在第一次出現（1），
+  // 排序變成「，」在「。」(3) 之前；套用分組後，「，」的名額已被同組的「、」用掉一個，
+  // 錨點該跳到第二次出現（5），排在「。」(3) 之後。
+  const result = punctuationStillNeeded("一，二。三，四。", "、", true, groups);
+  assert.deepEqual(result, ["。", "，"]);
+});
