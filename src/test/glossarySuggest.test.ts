@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { glossaryEntriesStillNeeded } from "../glossary/integrations/glossarySuggest";
+import { glossaryEntriesStillNeeded, glossaryEntriesStillNeededRanked } from "../glossary/integrations/glossarySuggest";
 import { GlossaryEntry } from "../core/types";
 
 const entry = (term: string, translation: string): GlossaryEntry => ({
@@ -42,5 +42,19 @@ test("glossaryEntriesStillNeeded 已經對應掉的出現位置會讓排序錨�
   assert.deepEqual(
     result.map((item) => item.term),
     ["B", "A"]
+  );
+});
+
+test("glossaryEntriesStillNeededRanked 回傳的 anchor 是詞條在原文裡的字元位置，供跟標點符號推薦合併排序", () => {
+  // 「地脈」從位置 0 開始，「マナ・マテリアル」從位置 3 開始，anchor 要對應各自在
+  // 原文裡的起始位置，而不是清單裡的索引，才能跟標點符號推薦依同一套字元位置交錯排序。
+  const glossary = [entry("地脈", "地脈"), entry("マナ・マテリアル", "魔力物質")];
+  const result = glossaryEntriesStillNeededRanked("地脈はマナ・マテリアルの通り道です。", "", glossary, false);
+  assert.deepEqual(
+    result.map((item) => ({ term: item.entry.term, anchor: item.anchor })),
+    [
+      { term: "地脈", anchor: 0 },
+      { term: "マナ・マテリアル", anchor: 3 }
+    ]
   );
 });

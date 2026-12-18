@@ -5,7 +5,8 @@ import {
   extractUniquePunctuation,
   findPunctuationGroup,
   formatPunctuationGroupLabel,
-  punctuationStillNeeded
+  punctuationStillNeeded,
+  punctuationStillNeededRanked
 } from "../compareView/extensions/punctuationGroups";
 import { PunctuationGroup } from "../core/types";
 
@@ -79,6 +80,30 @@ test("punctuationStillNeeded 單一字元自己的使用次數超過自己在原
   // 分組總數（1 + 2 = 3）還沒補齊，但「、」自己只出現一次，譯文卻打了兩次「、」。
   const result = punctuationStillNeeded("一、二，三，四。", "、、", true, groups);
   assert.deepEqual(result, ["、", "，", "。"]);
+});
+
+test("extractUniquePunctuation excludeRanges 範圍內的標點不計入（詞彙表詞條內部的標點）", () => {
+  // 「マナ・マテリアル」整個詞條落在第 3～10 個字元，裡面的「・」（位置 5）不該被
+  // 單獨列成候選項，句尾的「。」（位置 17）不在排除範圍內，仍然要列出。
+  const result = extractUniquePunctuation("地脈はマナ・マテリアルの通り道です。", [{ start: 3, length: 8 }]);
+  assert.deepEqual(result, ["。"]);
+});
+
+test("punctuationStillNeededRanked 排除詞彙表詞條內部的標點，且 anchor 是原文裡的字元位置", () => {
+  const result = punctuationStillNeededRanked(
+    "地脈はマナ・マテリアルの通り道です。",
+    "",
+    true,
+    [],
+    [{ start: 3, length: 8 }]
+  );
+  assert.deepEqual(result, [{ mark: "。", anchor: 17 }]);
+});
+
+test("punctuationStillNeededRanked 排除範圍只排除落在範圍內的那次出現，範圍外的同一字元仍會推薦", () => {
+  // 「・」出現兩次：位置 1 落在排除範圍內（詞條內部），位置 5 在範圍外，應該仍會被推薦。
+  const result = punctuationStillNeededRanked("A・B・C", "", true, [], [{ start: 1, length: 1 }]);
+  assert.deepEqual(result, [{ mark: "・", anchor: 3 }]);
 });
 
 test("punctuationStillNeeded 排序錨點也套用分組：同組內其他字元用掉的名額會讓錨點往後移", () => {

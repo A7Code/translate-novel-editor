@@ -11,12 +11,18 @@ import { countOccurrences } from "../../core/countOccurrences";
 // 用這個詞條的譯名已經在譯文打過的次數當索引，取它在原文裡對應次序的出現位置當
 // 排序錨點，已經對應掉的那幾次不會讓它一直卡在推薦清單最前面，後面還沒對應到的
 // 出現位置才會被排到前面。
-export function glossaryEntriesStillNeeded(
+export interface RankedGlossaryEntry {
+  entry: GlossaryEntry;
+  /** 這個詞條在原文裡「還沒對應到」的那次出現位置，供跟標點符號推薦合併排序使用。 */
+  anchor: number;
+}
+
+export function glossaryEntriesStillNeededRanked(
   originalLineText: string,
   translationLineText: string,
   glossary: readonly GlossaryEntry[],
   countCheckEnabled: boolean
-): GlossaryEntry[] {
+): RankedGlossaryEntry[] {
   const matches = findGlossaryTermMatches(originalLineText, glossary);
 
   const occurrencesById = new Map<string, GlossaryTermMatch[]>();
@@ -30,10 +36,13 @@ export function glossaryEntriesStillNeeded(
   }
 
   if (!countCheckEnabled) {
-    return order.map((id) => occurrencesById.get(id)![0].entry);
+    return order.map((id) => {
+      const first = occurrencesById.get(id)![0];
+      return { entry: first.entry, anchor: first.start };
+    });
   }
 
-  const ranked: { entry: GlossaryEntry; anchor: number }[] = [];
+  const ranked: RankedGlossaryEntry[] = [];
   for (const id of order) {
     const occurrences = occurrencesById.get(id)!;
     const entry = occurrences[0].entry;
@@ -44,5 +53,16 @@ export function glossaryEntriesStillNeeded(
     ranked.push({ entry, anchor: occurrences[translationCount].start });
   }
 
-  return ranked.sort((a, b) => a.anchor - b.anchor).map((item) => item.entry);
+  return ranked.sort((a, b) => a.anchor - b.anchor);
+}
+
+export function glossaryEntriesStillNeeded(
+  originalLineText: string,
+  translationLineText: string,
+  glossary: readonly GlossaryEntry[],
+  countCheckEnabled: boolean
+): GlossaryEntry[] {
+  return glossaryEntriesStillNeededRanked(originalLineText, translationLineText, glossary, countCheckEnabled).map(
+    (ranked) => ranked.entry
+  );
 }

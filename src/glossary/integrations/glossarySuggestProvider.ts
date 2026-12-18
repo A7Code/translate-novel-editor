@@ -7,8 +7,7 @@ import {
 } from "../../core/constants";
 import { getPunctuationSuggestTriggerText } from "../../compareView/extensions/punctuationSuggestProvider";
 import { enabledGlossaryEntries } from "../glossaryCategories";
-import { GlossaryEntry } from "../../core/types";
-import { glossaryEntriesStillNeeded } from "./glossarySuggest";
+import { glossaryEntriesStillNeededRanked, RankedGlossaryEntry } from "./glossarySuggest";
 
 // 在「譯文」工作區某一行輸入設定好的觸發文字時，到目前比對中「原文」工作區的同一行
 // 找出已收錄的詞彙表詞條，推薦對應的譯名，方便使用者直接選用跟詞彙表一致的譯法，
@@ -57,26 +56,30 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
     const countCheckEnabled = vscode.workspace
       .getConfiguration()
       .get<boolean>(GLOSSARY_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true);
-    const entries = await this.glossaryEntriesOnCorrespondingOriginalLine(
+    const rankedEntries = await this.glossaryEntriesOnCorrespondingOriginalLine(
       document,
       position.line,
       translationLineText,
       countCheckEnabled
     );
-    if (entries.length === 0) {
+    if (rankedEntries.length === 0) {
       return new vscode.CompletionList([], false);
     }
 
     // 補完項目要把剛才打的觸發文字整段替換成選到的譯名，而不是接在後面。
+    // sortText 用這個詞條在原文裡的字元位置（anchor）排序，而不是在清單裡的索引：
+    // PunctuationSuggestCompletionProvider 的候選項也用同一行原文的字元位置排序，
+    // 兩邊的結果合併顯示時才會依原文真正的先後順序交錯排列，不會因為各自從頭
+    // 重新編號而永遠是某一邊排在前面。
     const range = new vscode.Range(position.translate(0, -triggerText.length), position);
-    const items = entries.map((entry, index) => {
+    const items = rankedEntries.map(({ entry, anchor }) => {
       const item = new vscode.CompletionItem(entry.translation, vscode.CompletionItemKind.Reference);
       item.detail = `詞彙表：${entry.term} → ${entry.translation}`;
       item.documentation = entry.note ? new vscode.MarkdownString(entry.note) : undefined;
       item.insertText = entry.translation;
       item.range = range;
       item.filterText = triggerText;
-      item.sortText = String(index).padStart(3, "0");
+      item.sortText = String(anchor).padStart(6, "0");
       return item;
     });
 
@@ -88,7 +91,7 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
     line: number,
     translationLineText: string,
     countCheckEnabled: boolean
-  ): Promise<GlossaryEntry[]> {
+  ): Promise<RankedGlossaryEntry[]> {
     const pair = this.compareView.currentPair;
     if (!pair || !this.store) {
       return [];
@@ -115,7 +118,7 @@ export class GlossarySuggestCompletionProvider implements vscode.CompletionItemP
     }
 
     const clampedLine = Math.min(line, Math.max(originalDocument.lineCount - 1, 0));
-    return glossaryEntriesStillNeeded(
+    return glossaryEntriesStillNeededRanked(
       originalDocument.lineAt(clampedLine).text,
       translationLineText,
       glossary,

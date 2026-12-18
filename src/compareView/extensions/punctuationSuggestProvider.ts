@@ -1,12 +1,15 @@
 import * as vscode from "vscode";
 import { CompareView } from "../compareView";
 import { ProjectStore } from "../../core/projectStore";
+import { ProjectConfig } from "../../core/types";
 import {
   PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_ENABLED_SETTING_KEY,
   PUNCTUATION_SUGGEST_TRIGGER_TEXT_SETTING_KEY
 } from "../../core/constants";
-import { punctuationStillNeeded } from "./punctuationGroups";
+import { ExcludedRange, punctuationStillNeededRanked } from "./punctuationGroups";
+import { enabledGlossaryEntries } from "../../glossary/glossaryCategories";
+import { findGlossaryTermMatches } from "../../glossary/glossaryHighlight";
 
 // 預設觸發文字：反引號在小說正文裡幾乎不會用到，且單一按鍵就能輸入，不容易跟
 // 使用者實際翻譯的內容搞混。使用者可以在設定裡改成其他文字。
@@ -69,24 +72,29 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
     const countCheckEnabled = vscode.workspace
       .getConfiguration()
       .get<boolean>(PUNCTUATION_SUGGEST_COUNT_CHECK_ENABLED_SETTING_KEY, true);
-    const punctuations = await this.punctuationOnCorrespondingOriginalLine(
+    const rankedPunctuations = await this.punctuationOnCorrespondingOriginalLine(
+      document.uri,
       position.line,
       translationLineText,
       countCheckEnabled
     );
-    if (punctuations.length === 0) {
+    if (rankedPunctuations.length === 0) {
       return new vscode.CompletionList([], false);
     }
 
     // 補完項目要把剛才打的觸發文字整段替換成選到的標點符號，而不是接在後面。
+    // sortText 用這個標點在原文裡的字元位置（anchor）排序，而不是在清單裡的索引：
+    // GlossarySuggestCompletionProvider 的候選項也用同一行原文的字元位置排序，
+    // 兩邊的結果合併顯示時才會依原文真正的先後順序交錯排列，不會因為各自從頭
+    // 重新編號而永遠是某一邊排在前面。
     const range = new vscode.Range(position.translate(0, -triggerText.length), position);
-    const items = punctuations.map((mark, index) => {
+    const items = rankedPunctuations.map(({ mark, anchor }) => {
       const item = new vscode.CompletionItem(mark, vscode.CompletionItemKind.Operator);
       item.detail = "原文同一行的標點符號";
       item.insertText = mark;
       item.range = range;
       item.filterText = triggerText;
-      item.sortText = String(index).padStart(3, "0");
+      item.sortText = String(anchor).padStart(6, "0");
       return item;
     });
 
@@ -94,10 +102,11 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
   }
 
   private async punctuationOnCorrespondingOriginalLine(
+    translationDocumentUri: vscode.Uri,
     line: number,
     translationLineText: string,
     countCheckEnabled: boolean
-  ): Promise<string[]> {
+  ) {
     const pair = this.compareView.currentPair;
     if (!pair) {
       return [];
@@ -111,11 +120,36 @@ export class PunctuationSuggestCompletionProvider implements vscode.CompletionIt
     const config = await this.store?.load();
     const groups = config?.punctuationGroups ?? [];
     const clampedLine = Math.min(line, Math.max(originalDocument.lineCount - 1, 0));
-    return punctuationStillNeeded(
-      originalDocument.lineAt(clampedLine).text,
-      translationLineText,
-      countCheckEnabled,
-      groups
-    );
+    const originalLineText = originalDocument.lineAt(clampedLine).text;
+
+    const excludeRanges = await this.glossaryTermRangesOnLine(translationDocumentUri, originalLineText, config);
+
+    return punctuationStillNeededRanked(originalLineText, translationLineText, countCheckEnabled, groups, excludeRanges);
+  }
+
+  // 詞彙表詞條內部可能本來就含有標點符號（例如「マナ・マテリアル」裡的「・」），
+  // 這種標點已經隨著整個詞條一起被 GlossarySuggestCompletionProvider 推薦，這裡不需要
+  // 再把它單獨列成一個候選項，避免兩份推薦重複出現、互相搶排序位置。
+  private async glossaryTermRangesOnLine(
+    translationDocumentUri: vscode.Uri,
+    originalLineText: string,
+    config: ProjectConfig | undefined
+  ): Promise<ExcludedRange[]> {
+    if (!this.store || !config) {
+      return [];
+    }
+    const workId = await this.store.findWorkIdForDocumentUri(translationDocumentUri);
+    const work = config.works.find((candidate) => candidate.id === workId);
+    if (!work) {
+      return [];
+    }
+    const glossary = enabledGlossaryEntries(work);
+    if (glossary.length === 0) {
+      return [];
+    }
+    return findGlossaryTermMatches(originalLineText, glossary).map((match) => ({
+      start: match.start,
+      length: match.length
+    }));
   }
 }
